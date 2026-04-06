@@ -1,4 +1,5 @@
 import { copy } from "./i18n.js";
+import { buildQueryString, parseViewState } from "./url_state.js";
 
 const projectGroupTemplate = document.getElementById("project-group-template");
 const taskTemplate = document.getElementById("task-card-template");
@@ -26,6 +27,9 @@ let currentHookStatus = null;
 let currentLaneOverrides = {};
 let currentLanguage = window.localStorage.getItem(LANG_KEY) || "zh-CN";
 let currentTheme = window.localStorage.getItem(THEME_KEY) || "washi";
+let currentToolFilter = "all";
+let currentProjectFilter = "all";
+let currentRiskOnly = false;
 let draggedTaskKey = null;
 
 const attentionReasonPriority = {
@@ -34,10 +38,6 @@ const attentionReasonPriority = {
 
 function t() {
   return copy[currentLanguage] || copy["zh-CN"];
-}
-
-function getUrlParams() {
-  return new URLSearchParams(window.location.search);
 }
 
 function isChinese() {
@@ -468,7 +468,7 @@ function setExpansionForLane(laneId, tasks, open) {
 }
 
 function syncToolFilter(snapshot) {
-  const selected = toolFilter.value || "all";
+  const selected = currentToolFilter || "all";
   const tools = uniqueTools(snapshot);
   toolFilter.innerHTML = "";
 
@@ -485,10 +485,11 @@ function syncToolFilter(snapshot) {
   });
 
   toolFilter.value = tools.includes(selected) || selected === "all" ? selected : "all";
+  currentToolFilter = toolFilter.value;
 }
 
 function syncProjectFilter(snapshot) {
-  const selected = projectFilter.value || "all";
+  const selected = currentProjectFilter || "all";
   const projects = uniqueProjects(snapshot);
   projectFilter.innerHTML = "";
 
@@ -506,53 +507,45 @@ function syncProjectFilter(snapshot) {
   });
 
   projectFilter.value = projects.includes(selected) || selected === "all" ? selected : "all";
+  currentProjectFilter = projectFilter.value;
 }
 
 function writeUrlState() {
-  const params = getUrlParams();
-  if (toolFilter.value === "all") {
-    params.delete("tool");
-  } else {
-    params.set("tool", toolFilter.value);
-  }
-
-  if (projectFilter.value === "all") {
-    params.delete("project");
-  } else {
-    params.set("project", projectFilter.value);
-  }
-
-  if (riskOnlyToggle.checked) {
-    params.set("risk", "1");
-  } else {
-    params.delete("risk");
-  }
-
-  params.set("lang", currentLanguage);
-  params.set("theme", currentTheme);
-  const nextQuery = params.toString();
+  const nextQuery = buildQueryString(window.location.search, {
+    tool: currentToolFilter,
+    project: currentProjectFilter,
+    riskOnly: currentRiskOnly,
+    language: currentLanguage,
+    theme: currentTheme,
+  });
   const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}`;
   window.history.replaceState({}, "", nextUrl);
 }
 
 function applyUrlState() {
-  const params = getUrlParams();
-  toolFilter.value = params.get("tool") || "all";
-  projectFilter.value = params.get("project") || "all";
-  riskOnlyToggle.checked = params.get("risk") === "1";
-  currentLanguage = params.get("lang") || window.localStorage.getItem(LANG_KEY) || "zh-CN";
-  currentTheme = params.get("theme") || window.localStorage.getItem(THEME_KEY) || "washi";
+  const state = parseViewState(window.location.search, {
+    language: window.localStorage.getItem(LANG_KEY) || "zh-CN",
+    theme: window.localStorage.getItem(THEME_KEY) || "washi",
+  });
+  currentToolFilter = state.tool;
+  currentProjectFilter = state.project;
+  currentRiskOnly = state.riskOnly;
+  toolFilter.value = currentToolFilter;
+  projectFilter.value = currentProjectFilter;
+  riskOnlyToggle.checked = currentRiskOnly;
+  currentLanguage = state.language;
+  currentTheme = state.theme;
 }
 
 function filterTasks(tasks) {
   return tasks.filter((task) => {
-    if (toolFilter.value !== "all" && task.tool !== toolFilter.value) {
+    if (currentToolFilter !== "all" && task.tool !== currentToolFilter) {
       return false;
     }
-    if (projectFilter.value !== "all" && task.project_path !== projectFilter.value) {
+    if (currentProjectFilter !== "all" && task.project_path !== currentProjectFilter) {
       return false;
     }
-    if (riskOnlyToggle.checked && task.risk_badges.length === 0) {
+    if (currentRiskOnly && task.risk_badges.length === 0) {
       return false;
     }
     return true;
@@ -1130,7 +1123,7 @@ function renderSnapshot(snapshot) {
   renderBoardStatus(snapshot, lanes);
   renderHookStatus(currentHookStatus);
 
-  const empty = riskOnlyToggle.checked ? t().empty.riskOnly : null;
+  const empty = currentRiskOnly ? t().empty.riskOnly : null;
   renderLane("needs-attention", lanes.attention, empty || t().empty.attention);
   renderLane("ready-lane", lanes.ready, empty || t().empty.ready);
   renderLane("in-progress", lanes.running, empty || t().empty.running);
@@ -1186,18 +1179,21 @@ async function hydrate() {
 }
 
 toolFilter.addEventListener("change", () => {
+  currentToolFilter = toolFilter.value || "all";
   if (currentSnapshot) {
     renderSnapshot(currentSnapshot);
   }
 });
 
 projectFilter.addEventListener("change", () => {
+  currentProjectFilter = projectFilter.value || "all";
   if (currentSnapshot) {
     renderSnapshot(currentSnapshot);
   }
 });
 
 riskOnlyToggle.addEventListener("change", () => {
+  currentRiskOnly = riskOnlyToggle.checked;
   if (currentSnapshot) {
     renderSnapshot(currentSnapshot);
   }
