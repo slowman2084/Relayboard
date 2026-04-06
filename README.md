@@ -1,5 +1,7 @@
 # Relayboard
 
+[English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
 Local-first Kanban board for supervising multiple AI agents across projects.
 
 Relayboard turns native hooks, wrapper events, and local snapshots into a calm workflow board. It helps you answer four questions fast:
@@ -14,7 +16,9 @@ No cloud sync. No remote control plane. No daemon required. Everything lives in 
 Current version: `0.1.0`  
 Release notes: [CHANGELOG.md](CHANGELOG.md)  
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)  
-Quickstart: [QUICKSTART.md](QUICKSTART.md)
+Quickstart: [QUICKSTART.md](QUICKSTART.md)  
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)  
+License: [LICENSE](LICENSE)
 
 ## Why Relayboard
 
