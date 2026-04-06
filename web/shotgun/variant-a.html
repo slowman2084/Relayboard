@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>方案 A - 黄铜侧轨</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./shotgun.css" />
+    <script src="./shotgun.js" type="module"></script>
+  </head>
+  <body class="mock-body variant-a">
+    <main class="mock-shell">
+      <div class="mock-topline">
+        <div>
+          <p class="board-kicker">Variant A / Brass Rail</p>
+          <h1>Risk gets its own wall.</h1>
+          <p class="hero-note">
+            This direction makes the left rail feel like a live watch desk. Good when stale or blocked
+            work is the thing users most need to catch before context disappears.
+          </p>
+        </div>
+        <div class="timestamp-chip">Refreshed Apr 5, 14:22</div>
+      </div>
+
+      <section class="metrics-row">
+        <div class="metric-card">
+          <span class="label">Needs attention</span>
+          <strong>4</strong>
+          <p>2 blocked, 2 stale</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">In progress</span>
+          <strong>9</strong>
+          <p>Across 4 active projects</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">Recently done</span>
+          <strong>6</strong>
+          <p>Confirmation only</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">Board health</span>
+          <strong>OK</strong>
+          <p>Newest event 2m ago</p>
+        </div>
+      </section>
+
+      <section class="variant-a-board">
+        <aside class="variant-a-rail">
+          <section class="lane-panel attention-frame">
+            <div class="panel-head">
+              <h2>Needs attention</h2>
+              <p>Work drifting into the fog.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-attention">blocked</span>
+                  <span class="capsule tone-warning">23m stale</span>
+                </div>
+                <h3>Claude wrapper misses exit code on retry</h3>
+                <p>One failure hides behind a successful rerun. Users think the wrapper is healthy when it is not.</p>
+                <div class="task-meta">claude-code / agents_whiteboard / last update 23m</div>
+              </article>
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-warning">stale</span>
+                  <span class="capsule tone-info">awaiting manual verify</span>
+                </div>
+                <h3>Codex hook installer detection</h3>
+                <p>Still sitting in manual guide mode. The board cannot tell if the real hook path is safe yet.</p>
+                <div class="task-meta">codex-cli / agents_whiteboard / last update 41m</div>
+              </article>
+            </div>
+          </section>
+
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>Filters</h2>
+              <p>Quiet knobs, not control-room clutter.</p>
+            </div>
+            <div class="task-stack">
+              <div class="summary-tile">
+                <strong>Tool focus</strong>
+                <p>All tools</p>
+              </div>
+              <div class="summary-tile">
+                <strong>Project focus</strong>
+                <p>agents_whiteboard</p>
+              </div>
+              <div class="summary-tile">
+                <strong>Risk only</strong>
+                <p>On</p>
+              </div>
+            </div>
+          </section>
+        </aside>
+
+        <section class="variant-a-main">
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>In progress</h2>
+              <p>Main workspace, grouped loosely by what users are trying to finish.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-info">codex-cli</span>
+                  <span class="capsule tone-success">fresh</span>
+                </div>
+                <h3>Design comparison board</h3>
+                <p>Building three directions for the whiteboard so hierarchy decisions become concrete.</p>
+                <div class="task-meta">agents_whiteboard / updated 2m ago / 14:20</div>
+              </article>
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-info">claude-code</span>
+                  <span class="capsule tone-success">fresh</span>
+                </div>
+                <h3>Local snapshot smoke tests</h3>
+                <p>Verifying grouped-task rendering against append-only event logs.</p>
+                <div class="task-meta">agents_whiteboard / updated 6m ago / 14:16</div>
+              </article>
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-info">codex-cli</span>
+                  <span class="capsule tone-warning">aging</span>
+                </div>
+                <h3>Support matrix cleanup</h3>
+                <p>Clarify which tools emit first-class lifecycle signals and which still rely on wrappers.</p>
+                <div class="task-meta">agents_whiteboard / updated 18m ago / 14:04</div>
+              </article>
+            </div>
+          </section>
+        </section>
+
+        <aside class="variant-a-side">
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>Recently done</h2>
+              <p>Compressed. Useful. Not loud.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <h3>Snapshot reducer tests</h3>
+                <p>Pass locally.</p>
+                <div class="task-meta">13:52</div>
+              </article>
+              <article class="task-row">
+                <h3>Shell launcher docs</h3>
+                <p>Quickstart tightened.</p>
+                <div class="task-meta">13:37</div>
+              </article>
+            </div>
+          </section>
+
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>System state</h2>
+              <p>One place to see whether the board is lying.</p>
+            </div>
+            <div class="task-stack">
+              <div class="summary-tile">
+                <strong>Snapshot</strong>
+                <p>Healthy, generated 14:22</p>
+              </div>
+              <div class="summary-tile">
+                <strong>Ingestion</strong>
+                <p>No dropped lines in the last hour</p>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+  </body>
+</html>

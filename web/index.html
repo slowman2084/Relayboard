@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agents Whiteboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero-block" aria-label="Whiteboard summary">
+        <div class="hero-copy">
+          <p class="eyebrow" id="hero-eyebrow">本地监督白板</p>
+          <h1 id="hero-title">多代理任务，一眼扫全。</h1>
+          <p class="lede" id="hero-lede">
+            默认中文，高密度流转白板。先看异常，再看正在跑的，再看哪些等你接手。
+          </p>
+        </div>
+
+        <div class="hero-actions">
+          <div class="switch-cluster" aria-label="Theme picker">
+            <button class="theme-chip is-active" id="theme-washi" type="button" data-theme="washi">和纸灰</button>
+            <button class="theme-chip" id="theme-ink" type="button" data-theme="ink">墨蓝</button>
+            <button class="theme-chip" id="theme-brass" type="button" data-theme="brass">黄铜台</button>
+          </div>
+
+          <div class="switch-cluster" aria-label="Language picker">
+            <button class="lang-chip is-active" id="lang-zh-CN" type="button" data-lang="zh-CN">中文</button>
+            <button class="lang-chip" id="lang-ja" type="button" data-lang="ja">日本語</button>
+            <button class="lang-chip" id="lang-en" type="button" data-lang="en">English</button>
+          </div>
+
+          <div class="board-status" id="board-status">
+            <span class="board-status-label" id="board-status-label">快照</span>
+            <strong id="board-status-primary">等待首次刷新</strong>
+            <span class="board-status-detail" id="board-status-detail">尚未加载 snapshot.json。</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="control-bar" aria-label="Board controls">
+        <label class="control-field" for="tool-filter">
+          <span class="control-label" id="tool-filter-label">工具</span>
+          <select id="tool-filter">
+            <option value="all">全部工具</option>
+          </select>
+        </label>
+        <label class="control-field" for="project-filter">
+          <span class="control-label" id="project-filter-label">项目</span>
+          <select id="project-filter">
+            <option value="all">全部项目</option>
+          </select>
+        </label>
+        <label class="control-toggle" for="risk-only">
+          <input id="risk-only" type="checkbox" />
+          <span id="risk-only-label">只看高风险条目</span>
+        </label>
+        <div class="control-actions" aria-label="Project group actions">
+          <button class="refresh-button secondary-button" id="expand-attention-button" type="button">展开异常箱</button>
+          <button class="refresh-button secondary-button" id="collapse-done-button" type="button">收起最近结束</button>
+        </div>
+        <button class="refresh-button primary-button" id="refresh-button" type="button">立即刷新</button>
+      </section>
+
+      <div class="flowboard-shell">
+        <main class="flowboard" aria-label="Task supervision board">
+          <section class="flow-lane attention-lane">
+            <div class="lane-head">
+              <div class="lane-title-row">
+                <h2 id="lane-title-attention">异常箱</h2>
+                <span class="lane-count" id="lane-count-attention">0</span>
+              </div>
+              <p id="lane-copy-attention">阻塞、陈旧、可疑的先放这里。</p>
+            </div>
+            <div class="lane-body" id="needs-attention"></div>
+          </section>
+
+          <section class="flow-lane ready-lane">
+            <div class="lane-head">
+              <div class="lane-title-row">
+                <h2 id="lane-title-ready">待继续</h2>
+                <span class="lane-count" id="lane-count-ready">0</span>
+              </div>
+              <p id="lane-copy-ready">最近一周内动过，现在停在可继续推进的位置。</p>
+            </div>
+            <div class="lane-body" id="ready-lane"></div>
+          </section>
+
+          <section class="flow-lane running-lane">
+            <div class="lane-head">
+              <div class="lane-title-row">
+                <h2 id="lane-title-running">进行中</h2>
+                <span class="lane-count" id="lane-count-running">0</span>
+              </div>
+              <div class="lane-live-band" aria-hidden="true">
+                <span class="lane-live-dot"></span>
+                <span class="lane-live-track"></span>
+                <span class="lane-live-spark"></span>
+              </div>
+              <p id="lane-copy-running">真正长期驻留的一列，密度最高。</p>
+            </div>
+            <div class="lane-body" id="in-progress"></div>
+          </section>
+
+          <section class="flow-lane verify-lane">
+            <div class="lane-head">
+              <div class="lane-title-row">
+                <h2 id="lane-title-verify">待你处理</h2>
+                <span class="lane-count" id="lane-count-verify">0</span>
+              </div>
+              <p id="lane-copy-verify">AI 已经停下，并且明显把球交回给你。</p>
+            </div>
+            <div class="lane-body" id="verify-lane"></div>
+          </section>
+
+          <section class="flow-lane done-lane">
+            <div class="lane-head">
+              <div class="lane-title-row">
+                <h2 id="lane-title-done">最近结束</h2>
+                <span class="lane-count" id="lane-count-done">0</span>
+              </div>
+              <p id="lane-copy-done">只收真正像收尾的会话，避免把所有停下来的都误叫完成。</p>
+            </div>
+            <div class="lane-body" id="recently-done"></div>
+          </section>
+        </main>
+      </div>
+
+      <details class="integration-strip" id="integration-panel" aria-label="Hook integration status">
+        <summary class="integration-summary-toggle">
+          <div class="integration-header">
+            <div class="integration-copy">
+              <p class="eyebrow" id="integration-eyebrow">原生 Hook 状态</p>
+              <h2 class="integration-title" id="integration-title">接线和验证，一眼看清。</h2>
+            </div>
+            <span class="integration-toggle-hint mono" id="integration-toggle-hint">展开</span>
+          </div>
+        </summary>
+        <p class="integration-lede" id="integration-lede">这里不看任务流转，只看工具有没有真正接上、有没有备份、最近一次真实 smoke 有没有跑通。</p>
+        <div class="integration-grid" id="integration-grid"></div>
+      </details>
+
+      <section class="system-strip" id="system-strip" aria-live="polite"></section>
+    </div>
+
+    <template id="project-group-template">
+      <details class="project-group">
+        <summary class="project-group-header">
+          <div class="project-group-heading">
+            <strong class="project-group-title"></strong>
+            <span class="project-group-meta"></span>
+          </div>
+          <div class="project-group-summary"></div>
+        </summary>
+        <div class="project-group-path mono"></div>
+        <div class="project-group-stack"></div>
+      </details>
+    </template>
+
+    <template id="task-card-template">
+      <article class="task-card">
+        <div class="task-topline">
+          <div class="badges"></div>
+          <div class="task-utilities">
+            <button class="task-action" type="button" hidden></button>
+            <span class="age"></span>
+          </div>
+        </div>
+        <h3 class="task-title"></h3>
+        <p class="task-progress"></p>
+        <div class="task-meta mono">
+          <span class="tool"></span>
+          <span class="timestamp"></span>
+        </div>
+      </article>
+    </template>
+
+    <template id="integration-card-template">
+      <article class="integration-card">
+        <div class="integration-top">
+          <div>
+            <h3 class="integration-name"></h3>
+            <p class="integration-scope mono"></p>
+          </div>
+          <div class="integration-badges"></div>
+        </div>
+        <p class="integration-summary"></p>
+        <div class="integration-meta"></div>
+      </article>
+    </template>
+
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>

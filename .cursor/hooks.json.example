@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py' --tool cursor --event-name sessionStart"
+          }
+        ]
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py' --tool cursor --event-name beforeSubmitPrompt"
+          }
+        ]
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py' --tool cursor --event-name beforeShellExecution"
+          }
+        ]
+      }
+    ],
+    "afterShellExecution": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py' --tool cursor --event-name afterShellExecution"
+          }
+        ]
+      }
+    ],
+    "stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py' --tool cursor --event-name stop"
+          }
+        ]
+      }
+    ]
+  }
+}

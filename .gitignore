@@ -1,0 +1,10 @@
+data/*.json
+data/*.ndjson
+data/*.bak
+data/manifests/
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+
+.gstack/

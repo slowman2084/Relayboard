@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+python3 "$ROOT_DIR/scripts/run_with_event.py" \
+  --tool claude-code \
+  --project-path "${PROJECT_PATH:-$PWD}" \
+  --task-title "${TASK_TITLE:-Claude session}" \
+  --session-hint "${SESSION_HINT:-claudew}" \
+  --start-text "${START_TEXT:-Started Claude session.}" \
+  --success-text "${SUCCESS_TEXT:-Claude session completed.}" \
+  --failure-text "${FAILURE_TEXT:-Claude session failed.}" \
+  -- claude "$@"

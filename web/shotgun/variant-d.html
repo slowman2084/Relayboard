@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>方案 D - 流转白板</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./shotgun.css" />
+    <script src="./shotgun.js" type="module"></script>
+  </head>
+  <body class="mock-body">
+    <main class="mock-shell variant-d-shell">
+      <div class="mock-topline">
+        <div>
+          <p class="board-kicker">方案 D / 流转白板</p>
+          <h1>像真正白板，而不是伪装成白板的仪表盘。</h1>
+          <p class="hero-note">
+            这版认真吸收了你给的参考图。先按阶段看流转，再按时间、风险、项目扫读。更密，更快，也更像白板。
+          </p>
+        </div>
+        <div class="timestamp-chip">已刷新 4 月 5 日 14:22</div>
+      </div>
+
+      <div class="flow-strip">
+        <span class="signal-pill tone-attention">4 个条目需要处理</span>
+        <span class="signal-pill tone-info">9 张卡片在流转</span>
+        <span class="signal-pill tone-warning">2 个等待验证</span>
+        <span class="signal-pill tone-success">今天完成 6 项</span>
+      </div>
+
+      <section class="flowboard" aria-label="High-density supervision whiteboard">
+        <section class="flow-lane attention-lane">
+          <div class="lane-top">
+            <div class="lane-title-row">
+              <h2>异常箱</h2>
+              <span class="lane-count">4</span>
+            </div>
+            <p>陈旧、阻塞、可疑的都先丢这里。这不是普通待办栏。</p>
+          </div>
+          <div class="lane-body">
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-attention">阻塞</span>
+                <span class="capsule tone-warning">23 分钟未动</span>
+              </div>
+              <h4>Claude 包装器重试后掩盖了原始失败</h4>
+              <p>用户只看见后面的成功，以为整次运行没问题。这个信号会骗人。</p>
+              <div class="dense-meta">agents_whiteboard / claude-code / 负责人: wenxin</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-warning">陈旧</span>
+                <span class="capsule tone-info">待人工确认</span>
+              </div>
+              <h4>Codex 配置 Hook 路径仍未验证</h4>
+              <p>安装器知道安全的手动路径，但还不知道能不能盲改配置。</p>
+              <div class="dense-meta">agents_whiteboard / codex-cli / 41 分钟未动</div>
+            </article>
+            <p class="lane-section-label">其他等待中</p>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-warning">变老中</span>
+              </div>
+              <h4>Snapshot 解析器边界情况笔记待清理</h4>
+              <div class="dense-meta">tests / 33 分钟未动</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-attention">待认领</span>
+              </div>
+              <h4>Claude Code Hook 支持矩阵写得还不够细</h4>
+              <div class="dense-meta">docs / 28 分钟未动</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="flow-lane">
+          <div class="lane-top">
+            <div class="lane-title-row">
+              <h2>待开始</h2>
+              <span class="lane-count">3</span>
+            </div>
+            <p>下一步已经清楚，但还没开跑。不至于严重到进最左栏。</p>
+          </div>
+          <div class="lane-body">
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">codex-cli</span>
+                <span class="capsule tone-success">需求清晰</span>
+              </div>
+              <h4>把白板设计翻译进真实 HTML</h4>
+              <p>把选中的高密度分栏布局落进正式页面。</p>
+              <div class="dense-meta">web / 高优先级</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">文档</span>
+              </div>
+              <h4>按 wrapper-first 改写 quickstart</h4>
+              <p>把最低风险的上手路径放到最前面。</p>
+              <div class="dense-meta">QUICKSTART.md</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">测试</span>
+              </div>
+              <h4>给 malformed lifecycle line 增加 fixture</h4>
+              <p>让部分摄取失败的状态可以一条命令复现。</p>
+              <div class="dense-meta">tests / parser</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="flow-lane">
+          <div class="lane-top">
+            <div class="lane-title-row">
+              <h2>进行中</h2>
+              <span class="lane-count">5</span>
+            </div>
+            <p>主工作区。这里是最常驻的一列，所以密度要高。</p>
+          </div>
+          <div class="lane-body">
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">设计</span>
+                <span class="capsule tone-success">2 分钟前</span>
+              </div>
+              <h4>基于白板参考继续迭代 shotgun</h4>
+              <p>把布局往纵向列和更紧凑的监督卡片推。</p>
+              <div class="dense-meta">web/shotgun / codex-cli</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">serve.py</span>
+              </div>
+              <h4>本地白板 smoke server</h4>
+              <p>保留静态访问路径，方便快速对比多个方案。</p>
+              <div class="dense-meta">scripts / 6 分钟前</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-warning">变老中</span>
+              </div>
+              <h4>Support matrix 真值表清理</h4>
+              <p>把 wrapper-only 和 first-class hook support 讲清楚。</p>
+              <div class="dense-meta">SUPPORT_MATRIX.md / 18 分钟前</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">snapshot</span>
+              </div>
+              <h4>按项目分组的渲染复盘</h4>
+              <p>看在分栏白板里，项目分组应该保留到什么程度。</p>
+              <div class="dense-meta">web/app.js</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">QA</span>
+              </div>
+              <h4>卡片截断规则可读性检查</h4>
+              <p>密度高可以，难读不行。</p>
+              <div class="dense-meta">frontend / 12 分钟前</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="flow-lane testing-lane">
+          <div class="lane-top">
+            <div class="lane-title-row">
+              <h2>待验证</h2>
+              <span class="lane-count">2</span>
+            </div>
+            <p>大概率完成了，但还差一次可信确认。</p>
+          </div>
+          <div class="lane-body">
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">smoke</span>
+                <span class="capsule tone-warning">待浏览器确认</span>
+              </div>
+              <h4>Shotgun 页面可通过本地静态服务打开</h4>
+              <p>HTTP 路径没问题，但响应式还是值得肉眼看一下。</p>
+              <div class="dense-meta">web/shotgun / 1 分钟前</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-info">测试</span>
+              </div>
+              <h4>Snapshot reducer 在文案变更后仍然为绿</h4>
+              <p>大概率没问题，但正式页改结构后最好再跑一遍。</p>
+              <div class="dense-meta">python3 -m unittest</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="flow-lane done-lane">
+          <div class="lane-top">
+            <div class="lane-title-row">
+              <h2>已完成</h2>
+              <span class="lane-count">6</span>
+            </div>
+            <p>压缩展示“确实有推进”。要在，但不能抢戏。</p>
+          </div>
+          <div class="lane-body">
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-success">完成</span>
+              </div>
+              <h4>前三个设计方向已发布</h4>
+              <div class="dense-meta">13:59</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-success">完成</span>
+              </div>
+              <h4>本地静态服务路径已验证</h4>
+              <div class="dense-meta">14:15</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-success">完成</span>
+              </div>
+              <h4>设计系统约束已复核</h4>
+              <div class="dense-meta">13:41</div>
+            </article>
+            <article class="dense-card">
+              <div class="capsule-row">
+                <span class="capsule tone-success">完成</span>
+              </div>
+              <h4>Quickstart 路径已补文档</h4>
+              <div class="dense-meta">13:37</div>
+            </article>
+          </div>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

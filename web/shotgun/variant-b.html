@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>方案 B - 信号总账</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./shotgun.css" />
+    <script src="./shotgun.js" type="module"></script>
+  </head>
+  <body class="mock-body">
+    <main class="mock-shell">
+      <div class="mock-topline">
+        <div>
+          <p class="board-kicker">Variant B / Signal Ledger</p>
+          <h1>The board as a living status sheet.</h1>
+          <p class="hero-note">
+            This version emphasizes system state and a readable center narrative. Better if users scan,
+            orient, and move on, rather than camp in the board all day.
+          </p>
+        </div>
+        <div class="timestamp-chip">Refreshed Apr 5, 14:22</div>
+      </div>
+
+      <section class="variant-b-board">
+        <section class="variant-b-hero">
+          <div class="lane-panel">
+            <div class="panel-head">
+              <h2>Board state</h2>
+              <p>Calm until the machine starts lying.</p>
+            </div>
+            <div class="task-stack">
+              <div class="signal-row">
+                <span class="signal-pill tone-success">snapshot healthy</span>
+                <span class="signal-pill tone-info">newest event 2m</span>
+                <span class="signal-pill tone-warning">2 stale tasks</span>
+                <span class="signal-pill tone-attention">2 blocked tasks</span>
+              </div>
+              <div class="summary-tile">
+                <strong>Operators need two answers fast.</strong>
+                <p>What is drifting? What can be ignored? This layout makes the answer land in one read.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="summary-column">
+            <div class="summary-tiles">
+              <div class="summary-tile">
+                <span class="label">Needs attention</span>
+                <strong>4</strong>
+                <p>Highest priority</p>
+              </div>
+              <div class="summary-tile">
+                <span class="label">In progress</span>
+                <strong>9</strong>
+                <p>Across 4 tools</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="variant-b-columns">
+          <aside class="lane-panel">
+            <div class="panel-head">
+              <h2>Needs attention</h2>
+              <p>Important, but less like a siren wall.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-attention">blocked</span>
+                </div>
+                <h3>Claude wrapper misses exit code on retry</h3>
+                <p>Silent false positive. Bad trust break.</p>
+                <div class="task-meta">claude-code / 23m</div>
+              </article>
+              <article class="task-row">
+                <div class="capsule-row">
+                  <span class="capsule tone-warning">stale</span>
+                </div>
+                <h3>Codex hook installer detection</h3>
+                <p>Still waiting on verified patch path.</p>
+                <div class="task-meta">codex-cli / 41m</div>
+              </article>
+            </div>
+          </aside>
+
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>Operations feed</h2>
+              <p>Reads like a supervision log, not a blob of cards.</p>
+            </div>
+            <div class="feed-stack">
+              <article class="feed-item">
+                <strong>Design comparison board is being built</strong>
+                <p class="feed-copy">Three hierarchy directions in progress. Expected outcome: a concrete pick for the homepage structure.</p>
+                <div class="task-meta">codex-cli / agents_whiteboard / 2m ago</div>
+              </article>
+              <article class="feed-item">
+                <strong>Snapshot smoke tests still passing</strong>
+                <p class="feed-copy">Local wrappers are emitting lifecycle events correctly on the happy path.</p>
+                <div class="task-meta">claude-code / agents_whiteboard / 6m ago</div>
+              </article>
+              <article class="feed-item">
+                <strong>Support matrix cleanup slowed down</strong>
+                <p class="feed-copy">Decision blocked on whether blind config patching is acceptable for unverified hooks.</p>
+                <div class="task-meta">codex-cli / agents_whiteboard / 18m ago</div>
+              </article>
+            </div>
+          </section>
+
+          <aside class="lane-panel">
+            <div class="panel-head">
+              <h2>Done</h2>
+              <p>Ledger tail, intentionally compressed.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <h3>Reducer tests</h3>
+                <p>Green.</p>
+                <div class="task-meta">13:52</div>
+              </article>
+              <article class="task-row">
+                <h3>Quickstart edits</h3>
+                <p>Shipped.</p>
+                <div class="task-meta">13:37</div>
+              </article>
+            </div>
+          </aside>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

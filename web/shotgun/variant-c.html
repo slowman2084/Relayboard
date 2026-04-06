@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>方案 C - 项目船坞</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./shotgun.css" />
+    <script src="./shotgun.js" type="module"></script>
+  </head>
+  <body class="mock-body">
+    <main class="mock-shell">
+      <div class="mock-topline">
+        <div>
+          <p class="board-kicker">Variant C / Dockmaster</p>
+          <h1>Projects become the supervision unit.</h1>
+          <p class="hero-note">
+            The current app already groups tasks by project. This direction leans into that and makes
+            each project feel like a dock with risk, active work, and recent movement visible together.
+          </p>
+        </div>
+        <div class="timestamp-chip">Refreshed Apr 5, 14:22</div>
+      </div>
+
+      <section class="metrics-row">
+        <div class="metric-card">
+          <span class="label">Attention projects</span>
+          <strong>2</strong>
+          <p>Projects with live drift</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">Active projects</span>
+          <strong>4</strong>
+          <p>Work currently moving</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">Done today</span>
+          <strong>6</strong>
+          <p>Recent closes</p>
+        </div>
+        <div class="metric-card">
+          <span class="label">Freshest event</span>
+          <strong>2m</strong>
+          <p>Healthy enough to trust</p>
+        </div>
+      </section>
+
+      <section class="variant-c-board">
+        <aside class="lane-panel">
+          <div class="panel-head">
+            <h2>Attention queue</h2>
+            <p>Projects first. Tasks second.</p>
+          </div>
+          <div class="task-stack">
+            <article class="summary-tile">
+              <div class="capsule-row">
+                <span class="capsule tone-attention">blocked</span>
+                <span class="capsule tone-warning">1 active</span>
+              </div>
+              <strong>agents_whiteboard</strong>
+              <p>Wrapper reliability work is blocked by ambiguous retry behavior.</p>
+            </article>
+            <article class="summary-tile">
+              <div class="capsule-row">
+                <span class="capsule tone-warning">stale</span>
+                <span class="capsule tone-info">manual verify</span>
+              </div>
+              <strong>codex hook path</strong>
+              <p>Still depends on safe config verification. Good candidate for operator follow-up.</p>
+            </article>
+          </div>
+        </aside>
+
+        <section class="project-stack">
+          <article class="project-card">
+            <header>
+              <div class="capsule-row">
+                <span class="capsule tone-warning">1 blocked</span>
+                <span class="capsule tone-info">3 active</span>
+              </div>
+              <h3>agents_whiteboard</h3>
+              <p class="project-path">/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard</p>
+            </header>
+            <div class="project-stack">
+              <article class="task-row">
+                <h3>Design comparison board</h3>
+                <p>Turn hierarchy debates into something visible and testable.</p>
+                <div class="task-meta">codex-cli / fresh / 2m ago</div>
+              </article>
+              <article class="task-row">
+                <h3>Snapshot smoke tests</h3>
+                <p>Validate grouped rendering and status buckets against sample lifecycle events.</p>
+                <div class="task-meta">claude-code / fresh / 6m ago</div>
+              </article>
+              <article class="task-row">
+                <h3>Claude wrapper retry bug</h3>
+                <p>Failure path currently hides behind a later success. Needs explicit signal capture.</p>
+                <div class="task-meta">claude-code / blocked / 23m ago</div>
+              </article>
+            </div>
+          </article>
+
+          <article class="project-card">
+            <header>
+              <div class="capsule-row">
+                <span class="capsule tone-warning">1 stale</span>
+                <span class="capsule tone-info">2 active</span>
+              </div>
+              <h3>launcher integration</h3>
+              <p class="project-path">shell/ + scripts/bin/</p>
+            </header>
+            <div class="project-stack">
+              <article class="task-row">
+                <h3>Support matrix cleanup</h3>
+                <p>Document verified versus wrapper-only integrations more plainly.</p>
+                <div class="task-meta">codex-cli / aging / 18m ago</div>
+              </article>
+              <article class="task-row">
+                <h3>Quickstart shell path polish</h3>
+                <p>Reduce setup friction for the first live board run.</p>
+                <div class="task-meta">codex-cli / done / 13:37</div>
+              </article>
+            </div>
+          </article>
+        </section>
+
+        <aside class="summary-column">
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>System summary</h2>
+              <p>Enough machine truth to trust the board.</p>
+            </div>
+            <div class="summary-tiles">
+              <div class="summary-tile">
+                <strong>Snapshot healthy</strong>
+                <p>Generated 14:22. Newest event 2m old.</p>
+              </div>
+              <div class="summary-tile">
+                <strong>No parse loss</strong>
+                <p>Recent ingestion looks complete.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="lane-panel">
+            <div class="panel-head">
+              <h2>Recently done</h2>
+              <p>Kept small on purpose.</p>
+            </div>
+            <div class="task-stack">
+              <article class="task-row">
+                <h3>Reducer tests</h3>
+                <p>Green.</p>
+                <div class="task-meta">13:52</div>
+              </article>
+              <article class="task-row">
+                <h3>Docs cleanup</h3>
+                <p>Shipped.</p>
+                <div class="task-meta">13:37</div>
+              </article>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+  </body>
+</html>

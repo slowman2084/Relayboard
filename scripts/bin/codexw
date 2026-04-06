@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+python3 "$ROOT_DIR/scripts/run_with_event.py" \
+  --tool codex-cli \
+  --project-path "${PROJECT_PATH:-$PWD}" \
+  --task-title "${TASK_TITLE:-Codex session}" \
+  --session-hint "${SESSION_HINT:-codexw}" \
+  --start-text "${START_TEXT:-Started Codex session.}" \
+  --success-text "${SUCCESS_TEXT:-Codex session completed.}" \
+  --failure-text "${FAILURE_TEXT:-Codex session failed.}" \
+  -- codex "$@"

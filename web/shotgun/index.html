@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agents Whiteboard 设计探索</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./shotgun.css" />
+    <script src="./shotgun.js" type="module"></script>
+  </head>
+  <body class="shotgun-page">
+    <main class="comparison-shell">
+      <header class="comparison-hero">
+        <p class="eyebrow">Design Shotgun</p>
+        <h1>更像白板的监督台，默认中文，可切主题。</h1>
+        <p class="hero-copy">同一个产品，同一份数据，不同的信息组织方式。先把方向做出来，再决定实现。</p>
+        <div class="control-rack" aria-label="Prototype controls">
+          <div class="theme-switcher" aria-label="Theme picker">
+            <button class="theme-chip is-active" type="button" data-theme="washi">和纸灰</button>
+            <button class="theme-chip" type="button" data-theme="ink">墨蓝</button>
+            <button class="theme-chip" type="button" data-theme="brass">黄铜台</button>
+          </div>
+          <div class="language-pill" aria-label="Language default">
+            <span>默认语言</span>
+            <strong>中文</strong>
+            <em>后续支持 English / 日本語</em>
+          </div>
+        </div>
+      </header>
+
+      <section class="comparison-grid" aria-label="Design variants">
+        <article class="variant-card">
+          <div class="variant-meta">
+            <p class="variant-tag">方案 A</p>
+            <h2>黄铜侧轨</h2>
+            <p class="variant-copy">左侧风险墙很强，最像操作台。适合把“别漏看”放在第一优先级。</p>
+            <ul class="variant-points">
+              <li>风险层级最强</li>
+              <li>适合密集活跃任务</li>
+              <li>最不像普通 SaaS 仪表盘</li>
+            </ul>
+            <a href="./variant-a.html" target="_blank" rel="noreferrer">打开完整原型</a>
+          </div>
+          <iframe src="./variant-a.html" title="方案 A 预览"></iframe>
+        </article>
+
+        <article class="variant-card">
+          <div class="variant-meta">
+            <p class="variant-tag">方案 B</p>
+            <h2>信号总账</h2>
+            <p class="variant-copy">把系统状态和操作流放到中心，读起来更像编辑过的运行记录。</p>
+            <ul class="variant-points">
+              <li>一眼扫读最轻松</li>
+              <li>状态叙事更完整</li>
+              <li>层级强度比 A 弱一点</li>
+            </ul>
+            <a href="./variant-b.html" target="_blank" rel="noreferrer">打开完整原型</a>
+          </div>
+          <iframe src="./variant-b.html" title="方案 B 预览"></iframe>
+        </article>
+
+        <article class="variant-card">
+          <div class="variant-meta">
+            <p class="variant-tag">方案 C</p>
+            <h2>项目船坞</h2>
+            <p class="variant-copy">按项目来监督，风险、流转、安静感之间比较平衡。</p>
+            <ul class="variant-points">
+              <li>最贴近现有按项目分组的数据</li>
+              <li>把注意力放前面但不吵</li>
+              <li>适合保守推进</li>
+            </ul>
+            <a href="./variant-c.html" target="_blank" rel="noreferrer">打开完整原型</a>
+          </div>
+          <iframe src="./variant-c.html" title="方案 C 预览"></iframe>
+        </article>
+
+        <article class="variant-card recommended">
+          <div class="variant-meta">
+            <p class="variant-tag">方案 D</p>
+            <h2>流转白板</h2>
+            <p class="variant-copy">最接近你给的例子。纵向列更强，卡片更小更密，阶段流转最清楚。</p>
+            <ul class="variant-points">
+              <li>最像真正白板</li>
+              <li>信息密度最高，但没走向 Jira</li>
+              <li>最适合继续做成真实产品</li>
+            </ul>
+            <a href="./variant-d.html" target="_blank" rel="noreferrer">打开完整原型</a>
+          </div>
+          <iframe src="./variant-d.html" title="方案 D 预览"></iframe>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>
