@@ -5,22 +5,30 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
+from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.collect_log_events import collect_log_events
 from scripts.hook_event_bridge import codex_transcript_task_title
 from scripts.hook_event_bridge import is_weak_task_title
+from scripts.hook_event_bridge import summarize
+from scripts.hook_event_bridge import transcript_title_candidate
+from scripts.hook_event_bridge import trim_title_candidate
 
 DATA_DIR = Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
 EVENTS_PATH = DATA_DIR / "events.ndjson"
+DERIVED_EVENTS_PATH = DATA_DIR / "derived_events.ndjson"
 SNAPSHOT_PATH = DATA_DIR / "snapshot.json"
 TASK_LANE_OVERRIDES_PATH = DATA_DIR / "task_lane_overrides.json"
 
@@ -69,9 +77,14 @@ TOOL_STATUS_ALIASES = {
 READY_WINDOW = timedelta(days=7)
 ENDED_AFTER = timedelta(days=30)
 STALE_AFTER = timedelta(minutes=20)
+ATTENTION_WINDOW = timedelta(minutes=30)
+LOCAL_TIMEZONE_NAME = (
+    os.environ.get("AGENTS_WHITEBOARD_TIMEZONE") or os.environ.get("TZ") or "Asia/Shanghai"
+)
 ATTENTION_REASON_PRIORITY = {
     "blocked": 0,
 }
+LIVE_RUNNING_SOURCE_KINDS = {"hook", "wrapper", "direct"}
 
 RUNNING_RAW_STATUSES = {"doing", "running", "in_progress", "working"}
 READY_RAW_STATUSES = {"todo", "queued", "planned", "ready", "backlog"}
@@ -150,6 +163,24 @@ EXPLICIT_COMPLETION_KEYWORDS = (
     "仕上げ",
     "公開",
 )
+LOW_SIGNAL_PROGRESS_EXACT = {
+    "",
+    "prompt submitted.",
+    "prompt submitted",
+    "assistant response recorded.",
+    "assistant response recorded",
+    "task completed from codex transcript.",
+    "task completed from codex transcript",
+    "ready when you are.",
+    "ready when you are",
+    "a",
+    "b",
+    "c",
+    "ok",
+    "okay",
+    "好的",
+    "可以",
+}
 
 
 @dataclass
@@ -161,6 +192,7 @@ class Event:
     task_title: str
     raw_status: str
     progress_text: str
+    source_kind: str
     timestamp: datetime
 
     @property
@@ -210,49 +242,72 @@ def parse_timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
 
 
-def load_events(path: Path) -> tuple[list[Event], list[str]]:
+def ingest_event_payload(
+    payload: dict[str, Any],
+    *,
+    seen_event_ids: set[str],
+    title_cache: dict[str, str | None],
+) -> Event | None:
+    event = Event(
+        event_id=payload["event_id"],
+        tool=payload["tool"],
+        project_path=payload["project_path"],
+        session_hint=payload.get("session_hint", ""),
+        task_title=payload["task_title"],
+        raw_status=payload["status"],
+        progress_text=payload.get("progress_text", ""),
+        source_kind=str(payload.get("source_kind", "direct")),
+        timestamp=parse_timestamp(payload["timestamp"]),
+    )
+
+    if event.tool.lower() == "codex-cli" and is_weak_task_title(event.task_title):
+        session_hint = event.session_hint
+        if session_hint not in title_cache:
+            title_cache[session_hint] = codex_transcript_task_title(session_hint)
+        enriched_title = title_cache.get(session_hint)
+        if enriched_title:
+            event.task_title = enriched_title
+
+    if event.event_id in seen_event_ids:
+        return None
+    seen_event_ids.add(event.event_id)
+    return event
+
+
+def load_event_paths(paths: list[Path]) -> tuple[list[Event], list[str]]:
     events: list[Event] = []
     seen_event_ids: set[str] = set()
     errors: list[str] = []
     title_cache: dict[str, str | None] = {}
 
-    if not path.exists():
-        return events, [f"Missing events log: {path}"]
-
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
+    for path in paths:
+        if not path.exists():
             continue
-        try:
-            payload = json.loads(line)
-            event = Event(
-                event_id=payload["event_id"],
-                tool=payload["tool"],
-                project_path=payload["project_path"],
-                session_hint=payload.get("session_hint", ""),
-                task_title=payload["task_title"],
-                raw_status=payload["status"],
-                progress_text=payload.get("progress_text", ""),
-                timestamp=parse_timestamp(payload["timestamp"]),
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"Line {lineno}: {exc}")
-            continue
-
-        if event.tool.lower() == "codex-cli" and is_weak_task_title(event.task_title):
-            session_hint = event.session_hint
-            if session_hint not in title_cache:
-                title_cache[session_hint] = codex_transcript_task_title(session_hint)
-            enriched_title = title_cache.get(session_hint)
-            if enriched_title:
-                event.task_title = enriched_title
-
-        if event.event_id in seen_event_ids:
-            continue
-        seen_event_ids.add(event.event_id)
-        events.append(event)
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                payload = json.loads(line)
+                event = ingest_event_payload(
+                    payload,
+                    seen_event_ids=seen_event_ids,
+                    title_cache=title_cache,
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{path}:{lineno}: {exc}")
+                continue
+            if event is None:
+                continue
+            events.append(event)
 
     events.sort(key=lambda event: event.timestamp)
     return events, errors
+
+
+def load_events(path: Path) -> tuple[list[Event], list[str]]:
+    if not path.exists():
+        return [], [f"Missing events log: {path}"]
+    return load_event_paths([path])
 
 
 def age_bucket(now: datetime, event_time: datetime) -> tuple[str, str]:
@@ -338,6 +393,31 @@ def text_haystack(*parts: str | None) -> str:
     return " ".join(part for part in parts if part).lower()
 
 
+def normalize_text(value: str | None) -> str:
+    return " ".join(str(value or "").split()).strip()
+
+
+def local_timezone() -> Any:
+    try:
+        return ZoneInfo(LOCAL_TIMEZONE_NAME)
+    except ZoneInfoNotFoundError:
+        return UTC
+
+
+def parse_optional_timestamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return parse_timestamp(value)
+
+
+def local_day(value: datetime, tzinfo: Any) -> date:
+    return value.astimezone(tzinfo).date()
+
+
+def is_same_local_day(left: datetime, right: datetime, tzinfo: Any) -> bool:
+    return local_day(left, tzinfo) == local_day(right, tzinfo)
+
+
 def looks_like_waiting_for_user(task: dict[str, Any]) -> bool:
     haystack = text_haystack(task.get("task_title"), task.get("progress_text"))
     return any(keyword in haystack for keyword in HANDOFF_KEYWORDS)
@@ -346,6 +426,126 @@ def looks_like_waiting_for_user(task: dict[str, Any]) -> bool:
 def looks_like_explicit_completion(task: dict[str, Any]) -> bool:
     haystack = text_haystack(task.get("task_title"), task.get("progress_text"))
     return any(keyword in haystack for keyword in EXPLICIT_COMPLETION_KEYWORDS)
+
+
+def progress_payload_text(progress_text: str | None) -> str:
+    text = normalize_text(progress_text)
+    if not text:
+        return ""
+    lower_text = text.lower()
+    if lower_text.startswith("prompt submitted:"):
+        return text.split(":", 1)[1].strip()
+    return text
+
+
+def candidate_title_from_progress_text(progress_text: str | None) -> str | None:
+    payload = progress_payload_text(progress_text)
+    if not payload:
+        return None
+    candidate = transcript_title_candidate(payload)
+    if candidate:
+        return candidate
+    trimmed = trim_title_candidate(payload)
+    if not trimmed or is_weak_task_title(trimmed):
+        return None
+    return summarize(trimmed)
+
+
+def is_low_signal_progress_text(progress_text: str | None, *, task_title: str | None = None) -> bool:
+    normalized = normalize_text(progress_text).lower()
+    if normalized in LOW_SIGNAL_PROGRESS_EXACT:
+        return True
+    payload = progress_payload_text(progress_text)
+    trimmed_payload = trim_title_candidate(payload) if payload else ""
+    if not trimmed_payload:
+        return True
+    normalized_payload = normalize_text(trimmed_payload).lower()
+    if task_title and normalized_payload == normalize_text(trim_title_candidate(task_title)).lower():
+        return True
+    if normalized.startswith("prompt submitted:") and is_weak_task_title(trimmed_payload):
+        return True
+    if re.fullmatch(r"[0-9]+", normalized_payload):
+        return True
+    if is_weak_task_title(trimmed_payload) and re.fullmatch(r"[a-z]", normalized_payload):
+        return True
+    return False
+
+
+def is_live_source_kind(source_kind: str | None) -> bool:
+    return str(source_kind or "direct") in LIVE_RUNNING_SOURCE_KINDS
+
+
+def is_live_running_source(task: dict[str, Any]) -> bool:
+    return is_live_source_kind(task.get("source_kind", "direct"))
+
+
+def task_has_live_event_today(task: dict[str, Any]) -> bool:
+    return bool(task.get("has_live_event_today"))
+
+
+def task_is_recent(task: dict[str, Any], now: datetime) -> bool:
+    return now - parse_timestamp(task["timestamp"]) <= READY_WINDOW
+
+
+def task_is_currently_running(task: dict[str, Any], now: datetime) -> bool:
+    latest_live_running_at = parse_optional_timestamp(task.get("latest_live_running_timestamp"))
+    if latest_live_running_at is None:
+        return False
+    if now - latest_live_running_at >= STALE_AFTER:
+        return False
+    latest_stop_at = parse_optional_timestamp(task.get("latest_stop_timestamp"))
+    return latest_stop_at is None or latest_stop_at < latest_live_running_at
+
+
+def task_should_wait_for_user(task: dict[str, Any]) -> bool:
+    raw_status = task["normalized_raw_status"]
+    if raw_status in VERIFY_RAW_STATUSES:
+        return True
+    if looks_like_waiting_for_user(task):
+        return True
+    return not looks_like_explicit_completion(task)
+
+
+def preferred_task_title(
+    existing_title: str | None,
+    next_title: str | None,
+    *,
+    fallback_progress_text: str | None = None,
+) -> str:
+    existing = existing_title or ""
+    incoming = next_title or ""
+    fallback = candidate_title_from_progress_text(fallback_progress_text) or ""
+    if incoming and not is_weak_task_title(incoming):
+        return incoming
+    if existing and not is_weak_task_title(existing):
+        return existing
+    if fallback and not is_weak_task_title(fallback):
+        return fallback
+    return incoming or existing or fallback
+
+
+def preferred_progress_text(
+    existing_progress: str | None,
+    next_progress: str | None,
+    *,
+    task_title: str,
+) -> str:
+    existing = existing_progress or ""
+    incoming = next_progress or ""
+    if not incoming:
+        return existing
+    if existing and is_low_signal_progress_text(incoming, task_title=task_title):
+        if not is_low_signal_progress_text(existing, task_title=task_title):
+            return existing
+    return incoming
+
+
+def task_is_low_signal_derived(task: dict[str, Any]) -> bool:
+    if is_live_source_kind(task.get("source_kind")) or task_has_live_event_today(task):
+        return False
+    if not is_weak_task_title(task.get("task_title")):
+        return False
+    return is_low_signal_progress_text(task.get("progress_text"), task_title=task.get("task_title"))
 
 
 def active_manual_lane_override(
@@ -369,31 +569,53 @@ def active_manual_lane_override(
 def workflow_stage_for(
     task: dict[str, Any],
     now: datetime,
+    *,
+    local_tz: Any,
     lane_overrides: dict[str, dict[str, str]] | None = None,
 ) -> tuple[str, str | None, dict[str, str] | None]:
     raw_status = task["normalized_raw_status"]
     manual_override = active_manual_lane_override(task, lane_overrides or {})
-    if raw_status in ATTENTION_RAW_STATUSES:
-        if manual_override:
-            return "DONE", "manual", manual_override
-        return "ATTENTION", None, None
     if manual_override:
         return "DONE", "manual", manual_override
     last_updated_at = parse_timestamp(task["timestamp"])
     if now - last_updated_at >= ENDED_AFTER:
         return "DONE", "inactive", None
-    if raw_status in VERIFY_RAW_STATUSES:
-        return "VERIFY", None, None
-    if looks_like_waiting_for_user(task):
-        return "VERIFY", None, None
-    if raw_status in RUNNING_RAW_STATUSES or task["canonical_status"] == "DOING":
+    if raw_status in ATTENTION_RAW_STATUSES:
+        if now - last_updated_at <= ATTENTION_WINDOW:
+            return "ATTENTION", None, None
+    if task_is_currently_running(task, now):
         return "RUNNING", None, None
-    if raw_status in READY_RAW_STATUSES or task["canonical_status"] == "TODO":
-        return "READY", None, None
-    started_at = parse_timestamp(task["started_at"])
-    if now - started_at <= READY_WINDOW or not looks_like_explicit_completion(task):
-        return "READY", None, None
-    return "READY", None, None
+
+    has_live_event_today = task_has_live_event_today(task)
+    recent_enough = task_is_recent(task, now)
+    if task_is_low_signal_derived(task):
+        return "HIDDEN", "low_signal", None
+
+    if has_live_event_today:
+        if task_should_wait_for_user(task):
+            return "VERIFY", None, None
+        return "DONE", None, None
+
+    if recent_enough:
+        if raw_status in READY_RAW_STATUSES | RUNNING_RAW_STATUSES | VERIFY_RAW_STATUSES:
+            return "READY", None, None
+        if task["canonical_status"] in {"TODO", "DOING"}:
+            return "READY", None, None
+        if raw_status in ATTENTION_RAW_STATUSES:
+            return "READY", "aged_attention", None
+        if not looks_like_explicit_completion(task):
+            return "READY", None, None
+        return "DONE", None, None
+
+    if looks_like_explicit_completion(task):
+        return "DONE", None, None
+    if parse_timestamp(task["started_at"]) <= last_updated_at and not is_same_local_day(
+        last_updated_at,
+        now,
+        local_tz,
+    ):
+        return "HIDDEN", "aged_out", None
+    return "HIDDEN", "aged_out", None
 
 
 def sort_priority_for(task: dict[str, Any]) -> int:
@@ -406,6 +628,8 @@ def sort_priority_for(task: dict[str, Any]) -> int:
         return 2
     if lane == "READY":
         return 3
+    if lane == "HIDDEN":
+        return 8
     return 4
 
 
@@ -413,10 +637,13 @@ def reduce_events(
     events: list[Event],
     *,
     now: datetime | None = None,
+    local_tz: Any | None = None,
     lane_overrides: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     if now is None:
         now = datetime.now(UTC)
+    if local_tz is None:
+        local_tz = local_timezone()
     if lane_overrides is None:
         lane_overrides = load_lane_overrides(TASK_LANE_OVERRIDES_PATH)
     tasks: dict[str, dict[str, Any]] = {}
@@ -425,31 +652,69 @@ def reduce_events(
         freshness, age_label = age_bucket(now, event.timestamp)
         existing = tasks.get(event.task_key)
         started_at = existing["started_at"] if existing else event.timestamp.isoformat().replace("+00:00", "Z")
+        normalized_raw_status = normalize_raw_status(event.tool, event.raw_status)
+        is_live_event = is_live_source_kind(event.source_kind)
+        task_title = preferred_task_title(
+            existing.get("task_title") if existing else "",
+            event.task_title,
+            fallback_progress_text=event.progress_text,
+        )
+        progress_text = preferred_progress_text(
+            existing.get("progress_text") if existing else "",
+            event.progress_text,
+            task_title=task_title,
+        )
         tasks[event.task_key] = {
             "task_key": event.task_key,
             "event_id": event.event_id,
             "tool": event.tool,
             "project_path": event.project_path,
-            "task_title": event.task_title,
+            "source_kind": event.source_kind,
+            "task_title": task_title,
             "canonical_status": event.canonical_status,
             "raw_status": event.raw_status,
-            "normalized_raw_status": normalize_raw_status(event.tool, event.raw_status),
-            "progress_text": event.progress_text,
+            "normalized_raw_status": normalized_raw_status,
+            "progress_text": progress_text,
             "started_at": started_at,
             "timestamp": event.timestamp.isoformat().replace("+00:00", "Z"),
             "last_update_age": age_label,
             "freshness": freshness,
+            "has_live_event_today": (
+                existing["has_live_event_today"] if existing else False
+            )
+            or (is_live_event and is_same_local_day(event.timestamp, now, local_tz)),
+            "latest_live_timestamp": (
+                event.timestamp.isoformat().replace("+00:00", "Z")
+                if is_live_event
+                else existing.get("latest_live_timestamp") if existing else None
+            ),
+            "latest_live_raw_status": (
+                normalized_raw_status
+                if is_live_event
+                else existing.get("latest_live_raw_status") if existing else None
+            ),
+            "latest_live_running_timestamp": (
+                event.timestamp.isoformat().replace("+00:00", "Z")
+                if is_live_event and normalized_raw_status in RUNNING_RAW_STATUSES
+                else existing.get("latest_live_running_timestamp") if existing else None
+            ),
+            "latest_stop_timestamp": (
+                event.timestamp.isoformat().replace("+00:00", "Z")
+                if normalized_raw_status not in RUNNING_RAW_STATUSES
+                else existing.get("latest_stop_timestamp") if existing else None
+            ),
         }
 
     for task in tasks.values():
         workflow_stage, done_reason, manual_override = workflow_stage_for(
             task,
             now,
+            local_tz=local_tz,
             lane_overrides=lane_overrides,
         )
         display_lane = workflow_stage
         risk_badges: list[str] = []
-        if display_lane == "ATTENTION" and task["normalized_raw_status"] in ATTENTION_RAW_STATUSES:
+        if task["normalized_raw_status"] in ATTENTION_RAW_STATUSES:
             risk_badges.append("blocked")
         attention_reason = (
             "blocked"
@@ -551,7 +816,14 @@ def atomic_write_json(payload: dict[str, Any], path: Path) -> None:
 
 
 def main() -> int:
-    events, errors = load_events(EVENTS_PATH)
+    collector_errors: list[str] = []
+    try:
+        collect_log_events()
+    except Exception as exc:  # noqa: BLE001
+        collector_errors.append(f"log collector: {exc}")
+
+    events, errors = load_event_paths([EVENTS_PATH, DERIVED_EVENTS_PATH])
+    errors.extend(collector_errors)
     snapshot = reduce_events(events)
     if errors:
         snapshot["system_state"] = "partial_ingestion"

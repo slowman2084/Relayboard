@@ -10,7 +10,7 @@ class DryRunHookTests(unittest.TestCase):
         fixtures = dry_run_hooks.hook_fixture_sequence("codex-cli", "/tmp/demo")
         self.assertEqual(
             [payload["hook_event_name"] for payload in fixtures],
-            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+            ["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
         )
 
     def test_codex_dry_run_produces_done_task(self) -> None:
@@ -25,9 +25,9 @@ class DryRunHookTests(unittest.TestCase):
         self.assertEqual(summary["system_state"], "ready")
         self.assertEqual(
             summary["fixture_events"],
-            ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUseFailure", "SessionEnd"],
+            ["SessionStart", "PreToolUse", "PostToolUseFailure", "SessionEnd"],
         )
-        self.assertEqual(summary["emitted_statuses"], ["doing", "doing", "failed", "done"])
+        self.assertEqual(summary["emitted_statuses"], ["doing", "failed", "done"])
         self.assertTrue(summary["example_available"])
         self.assertEqual(summary["top_task"]["tool"], "codebuddy-cli")
 

@@ -42,6 +42,7 @@ def emit_status(
     task_title: str,
     status: str,
     progress_text: str,
+    source_kind: str,
 ) -> None:
     append_event(
         {
@@ -51,6 +52,7 @@ def emit_status(
             "task_title": task_title,
             "status": status,
             "progress_text": progress_text,
+            "source_kind": source_kind,
         }
     )
 
@@ -83,6 +85,7 @@ def main() -> int:
         task_title=args.task_title,
         status="doing",
         progress_text=args.start_text,
+        source_kind="wrapper",
     )
 
     result = subprocess.run(command, check=False)
@@ -94,6 +97,7 @@ def main() -> int:
         task_title=args.task_title,
         status="done" if result.returncode == 0 else "failed",
         progress_text=args.success_text if result.returncode == 0 else args.failure_text,
+        source_kind="wrapper",
     )
 
     if not args.skip_snapshot_refresh:

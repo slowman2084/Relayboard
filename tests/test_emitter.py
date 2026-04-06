@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from scripts import emit_event
+from scripts import hook_event_async
 from scripts import hook_event_bridge
 from scripts import print_shell_setup
 from scripts import run_with_event
@@ -188,7 +189,7 @@ class EmitterTests(unittest.TestCase):
         self.assertIn('source "', printed)
         self.assertIn("agents-whiteboard.zsh", printed)
 
-    def test_hook_bridge_emits_prompt_submission_event(self) -> None:
+    def test_hook_bridge_ignores_prompt_submission_event_by_default(self) -> None:
         emitted_events: list[dict[str, str]] = []
 
         def fake_append(payload: dict[str, str]) -> dict[str, str]:
@@ -210,6 +211,33 @@ class EmitterTests(unittest.TestCase):
                         with mock.patch("sys.argv", ["hook_event_bridge.py", "--tool", "codex-cli"]):
                             with mock.patch("sys.stdin", StringIO(json.dumps(payload))):
                                 exit_code = hook_event_bridge.main()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(emitted_events, [])
+
+    def test_hook_bridge_can_emit_prompt_submission_when_explicitly_enabled(self) -> None:
+        emitted_events: list[dict[str, str]] = []
+
+        def fake_append(payload: dict[str, str]) -> dict[str, str]:
+            emitted_events.append(payload)
+            return payload
+
+        payload = {
+            "session_id": "sess-1",
+            "cwd": "/tmp/demo",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Refactor the hook adapter for better lifecycle capture",
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "hook_sessions.json"
+            with mock.patch.object(hook_event_bridge, "STATE_PATH", state_path):
+                with mock.patch.object(hook_event_bridge, "append_event", side_effect=fake_append):
+                    with mock.patch.object(hook_event_bridge, "refresh_snapshot", return_value=0):
+                        with mock.patch.dict("os.environ", {hook_event_bridge.PROMPT_HOOK_ENV: "1"}, clear=False):
+                            with mock.patch("sys.argv", ["hook_event_bridge.py", "--tool", "codex-cli"]):
+                                with mock.patch("sys.stdin", StringIO(json.dumps(payload))):
+                                    exit_code = hook_event_bridge.main()
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(len(emitted_events), 1)
@@ -274,9 +302,10 @@ class EmitterTests(unittest.TestCase):
                 ):
                     with mock.patch.object(hook_event_bridge, "append_event", side_effect=fake_append):
                         with mock.patch.object(hook_event_bridge, "refresh_snapshot", return_value=0):
-                            with mock.patch("sys.argv", ["hook_event_bridge.py", "--tool", "codex-cli"]):
-                                with mock.patch("sys.stdin", StringIO(json.dumps(payload))):
-                                    exit_code = hook_event_bridge.main()
+                            with mock.patch.dict("os.environ", {hook_event_bridge.PROMPT_HOOK_ENV: "1"}, clear=False):
+                                with mock.patch("sys.argv", ["hook_event_bridge.py", "--tool", "codex-cli"]):
+                                    with mock.patch("sys.stdin", StringIO(json.dumps(payload))):
+                                        exit_code = hook_event_bridge.main()
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(len(emitted_events), 1)
@@ -347,6 +376,70 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertEqual(emitted_events[0]["status"], "failed")
         self.assertIn("failed", emitted_events[0]["progress_text"].lower())
+
+    def test_hook_async_launches_bridge_in_background_with_payload_file(self) -> None:
+        payload = {"session_id": "sess-async", "hook_event_name": "PreToolUse"}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            spool_dir = Path(temp_dir) / "hook_spool"
+            with mock.patch.object(hook_event_async, "DATA_DIR", Path(temp_dir)):
+                with mock.patch.object(hook_event_async, "SPOOL_DIR", spool_dir):
+                    with mock.patch("subprocess.Popen") as popen_mock:
+                        with mock.patch("sys.argv", ["hook_event_async.py", "--tool", "codex-cli", "--event-name", "PreToolUse"]):
+                            with mock.patch("sys.stdin", StringIO(json.dumps(payload))):
+                                exit_code = hook_event_async.main()
+                    command = popen_mock.call_args.args[0]
+                    payload_path = Path(command[command.index("--payload-file") + 1])
+                    payload_exists = payload_path.exists()
+                    payload_contents = json.loads(payload_path.read_text(encoding="utf-8")) if payload_exists else None
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn(str(hook_event_async.HOOK_BRIDGE_PATH), command)
+        self.assertIn("--payload-file", command)
+        self.assertTrue(payload_exists)
+        self.assertEqual(payload_contents, payload)
+
+    def test_hook_bridge_can_load_payload_from_file(self) -> None:
+        emitted_events: list[dict[str, str]] = []
+
+        def fake_append(payload: dict[str, str]) -> dict[str, str]:
+            emitted_events.append(payload)
+            return payload
+
+        payload = {
+            "session_id": "sess-file",
+            "cwd": "/tmp/demo",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo hi"},
+            "tool_response": {"exit_code": 0},
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "hook_sessions.json"
+            payload_path = Path(temp_dir) / "payload.json"
+            payload_path.write_text(json.dumps(payload), encoding="utf-8")
+            with mock.patch.object(hook_event_bridge, "STATE_PATH", state_path):
+                with mock.patch.object(hook_event_bridge, "append_event", side_effect=fake_append):
+                    with mock.patch.object(hook_event_bridge, "refresh_snapshot", return_value=0):
+                        with mock.patch(
+                            "sys.argv",
+                            [
+                                "hook_event_bridge.py",
+                                "--tool",
+                                "codex-cli",
+                                "--payload-file",
+                                str(payload_path),
+                            ],
+                        ):
+                            with mock.patch("sys.stdin", StringIO("")):
+                                exit_code = hook_event_bridge.main()
+
+            exists_after = payload_path.exists()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(len(emitted_events), 1)
+        self.assertFalse(exists_after)
 
     def test_codex_transcript_task_title_reads_recent_strong_message(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

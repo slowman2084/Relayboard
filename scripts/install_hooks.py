@@ -23,6 +23,7 @@ DATA_DIR = ROOT / "data"
 MANIFEST_DIR = DATA_DIR / "manifests"
 EMITTER_PATH = ROOT / "scripts" / "emit_event.py"
 HOOK_BRIDGE_PATH = ROOT / "scripts" / "hook_event_bridge.py"
+HOOK_LAUNCHER_PATH = ROOT / "scripts" / "hook_event_async.py"
 EXAMPLES_DIR = ROOT / "scripts" / "examples"
 
 MANAGED_START = "# >>> agents-whiteboard managed block >>>"
@@ -70,7 +71,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             manual_steps=[
                 "Confirm ~/.codex/config.toml exists and enable the experimental hooks feature before expecting native hooks to fire.",
                 "Use ~/.codex/hooks.json or <repo>/.codex/hooks.json for hook definitions instead of inventing a custom config surface.",
-                "Start with command hooks for SessionStart, PreToolUse, PostToolUse, UserPromptSubmit, and Stop.",
+                "Start with command hooks for SessionStart, PreToolUse, PostToolUse, and Stop.",
                 "Inspect ~/.codex/logs/codex-tui.log and ~/.codex/sessions/ when validating the real payload shape on this machine.",
                 "Until native hook payloads are validated locally, keep the wrapper path as the honest fallback.",
                 f"Daily launcher: {ROOT / 'scripts' / 'bin' / 'codexw'}",
@@ -104,7 +105,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             feature_flags=[
                 "codex_hooks=true in ~/.codex/config.toml",
             ],
-            starter_events=["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+            starter_events=["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
         ),
         "claude-code": ToolConfig(
             name="claude-code",
@@ -131,7 +132,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             capability_summary="Official docs describe Claude hooks in settings.json clearly, but this repo still avoids blind config patching across user and project scopes.",
             manual_steps=[
                 "Use ~/.claude/settings.json, <project>/.claude/settings.json, or <project>/.claude/settings.local.json for hook definitions.",
-                "Start with command hooks around PreToolUse, PostToolUse, Stop, and SessionStart before you try anything fancier.",
+                "Start with command hooks around SessionStart, PreToolUse, PostToolUse, and Stop before you try anything fancier.",
                 "Use ~/.claude/debug/ and ~/.claude/projects/ to inspect real hook execution and transcript payloads.",
                 "Keep the wrapper path as fallback until we verify merge behavior across scopes and safe managed edits.",
                 f"Daily launcher: {ROOT / 'scripts' / 'bin' / 'claudew'}",
@@ -172,7 +173,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             transcript_paths=[
                 str(home / ".claude" / "projects"),
             ],
-            starter_events=["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+            starter_events=["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
         ),
         "cursor": ToolConfig(
             name="cursor",
@@ -223,13 +224,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             transcript_paths=[
                 str(home / "Library" / "Application Support" / "Cursor"),
             ],
-            starter_events=[
-                "sessionStart",
-                "beforeSubmitPrompt",
-                "beforeShellExecution",
-                "afterShellExecution",
-                "stop",
-            ],
+            starter_events=["sessionStart", "beforeShellExecution", "afterShellExecution", "stop"],
         ),
         "codebuddy-ide": ToolConfig(
             name="codebuddy-ide",
@@ -279,7 +274,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
                 str(home / ".codebuddy" / "projects"),
                 str(ROOT / ".codebuddy" / "chat-history"),
             ],
-            starter_events=["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+            starter_events=["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
         ),
         "codebuddy-cli": ToolConfig(
             name="codebuddy-cli",
@@ -290,7 +285,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
             capability_summary="CodeBuddy CLI / Agent SDK hooks are code-registered rather than settings-file driven, so this repo can guide but not auto-install them.",
             manual_steps=[
                 "Register hooks in your Agent SDK entrypoint rather than expecting a standalone settings file.",
-                "Start with PreToolUse, PostToolUse, PostToolUseFailure, SessionStart, and SessionEnd.",
+                "Start with SessionStart, PreToolUse, PostToolUse, PostToolUseFailure, and SessionEnd.",
                 "Write logs explicitly from your SDK host so the whiteboard can trust what happened.",
                 "Use wrapper capture until the SDK registration path is verified in your local runtime.",
             ],
@@ -320,14 +315,7 @@ def get_supported_tools() -> dict[str, ToolConfig]:
                 str(home / ".codebuddy" / "logs" / "agent-craft.log"),
                 str(home / ".codebuddy" / "bash-command.log"),
             ],
-            starter_events=[
-                "SessionStart",
-                "UserPromptSubmit",
-                "PreToolUse",
-                "PostToolUse",
-                "PostToolUseFailure",
-                "SessionEnd",
-            ],
+            starter_events=["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SessionEnd"],
         ),
     }
 
@@ -467,7 +455,7 @@ def render_template(tool_name: str) -> dict[str, str | bool | list[dict[str, str
         raise SystemExit(f"Unsupported tool: {tool_name}")
     tool = tools[tool_name]
     starter_events = tool.starter_events or tool.supported_events
-    bridge_command = f'python3 "{HOOK_BRIDGE_PATH}" --tool {tool.name}'
+    bridge_command = f'python3 "{HOOK_LAUNCHER_PATH}" --tool {tool.name}'
     starter_hooks = [
         {
             "event": event_name,
@@ -486,7 +474,7 @@ def render_template(tool_name: str) -> dict[str, str | bool | list[dict[str, str
         "notes": [
             "Map these event-command pairs into the tool's official native hooks schema.",
             "This repo still treats automatic native-hook installation as unsafe until rollback and merge behavior are verified locally.",
-            "The hook bridge will append normalized events and refresh snapshot.json for you.",
+            "The async hook launcher returns immediately, then hands off to the bridge in the background to append normalized events and refresh snapshot.json.",
         ],
     }
 
@@ -512,7 +500,7 @@ def example_path_for(tool: ToolConfig) -> Path:
 
 
 def bridge_command_for(tool_name: str, event_name: str | None = None) -> str:
-    command = f"python3 {shlex.quote(str(HOOK_BRIDGE_PATH))} --tool {shlex.quote(tool_name)}"
+    command = f"python3 {shlex.quote(str(HOOK_LAUNCHER_PATH))} --tool {shlex.quote(tool_name)}"
     if event_name:
         command += f" --event-name {shlex.quote(event_name)}"
     return command
@@ -704,9 +692,6 @@ def render_codex_config(tool: ToolConfig) -> tuple[str, list[str]]:
                     status_message="Syncing whiteboard session",
                 )
             ],
-            "UserPromptSubmit": [
-                matcher_group(command=bridge_command_for(tool.name, "UserPromptSubmit"))
-            ],
             "PreToolUse": [
                 matcher_group(
                     command=bridge_command_for(tool.name, "PreToolUse"),
@@ -728,7 +713,9 @@ def render_codex_config(tool: ToolConfig) -> tuple[str, list[str]]:
     }
     notes = [
         "Requires codex_hooks=true in ~/.codex/config.toml before Codex will execute native hooks.",
-        "This example targets the project-local .codex/hooks.json path and uses the repo's hook bridge with an absolute path.",
+        "This example targets the project-local .codex/hooks.json path and uses the repo's async hook launcher with an absolute path.",
+        "Prompt-submission hooks are intentionally omitted so the bridge stays observer-only and cannot feed extra context back into the model path.",
+        "The launcher exits immediately and pushes event normalization into a background process so hook latency does not sit on Codex's foreground path.",
         "Official Codex docs recommend resolving repo-local hooks from the git root because Codex may start from a subdirectory.",
     ]
     return render_json_text(payload), notes
@@ -740,9 +727,6 @@ def render_claude_like_settings(tool: ToolConfig) -> tuple[str, list[str]]:
         "hooks": {
             "SessionStart": [
                 matcher_group(command=bridge_command_for(tool.name, "SessionStart"), timeout=30)
-            ],
-            "UserPromptSubmit": [
-                matcher_group(command=bridge_command_for(tool.name, "UserPromptSubmit"), timeout=30)
             ],
             "PreToolUse": [
                 matcher_group(
@@ -766,13 +750,17 @@ def render_claude_like_settings(tool: ToolConfig) -> tuple[str, list[str]]:
     if tool.name == "claude-code":
         notes = [
             "Claude project hooks live in .claude/settings.json or .claude/settings.local.json, not hooks.json.",
-            "This starter focuses on SessionStart, prompt submission, and a conservative Bash|Write|Edit matcher for tool lifecycle events.",
+            "This starter focuses on SessionStart plus a conservative Bash|Write|Edit matcher for tool lifecycle events.",
+            "Prompt-submission hooks are intentionally omitted so the bridge stays observer-only and never participates in prompt shaping.",
+            "The launcher exits immediately and lets the bridge normalize events in the background so Claude's foreground flow stays untouched.",
             "If you only want local machine changes, copy this example into .claude/settings.local.json instead of the shareable settings.json.",
         ]
     else:
         notes = [
             "CodeBuddy IDE merges user, project, and local settings scopes, so this example targets the project-level .codebuddy/settings.json file only.",
             "CodeBuddy requires hook changes to be reviewed in the /hooks panel before they take effect in the current session.",
+            "Prompt-submission hooks are intentionally omitted so the bridge stays observer-only and never participates in prompt shaping.",
+            "The launcher exits immediately and lets the bridge normalize events in the background so CodeBuddy's foreground flow stays untouched.",
             "Use absolute paths or $CODEBUDDY_PROJECT_DIR-derived paths when adapting this example outside the repo.",
         ]
     return render_json_text(payload), notes
@@ -784,9 +772,6 @@ def render_cursor_config(tool: ToolConfig) -> tuple[str, list[str]]:
         "hooks": {
             "sessionStart": [
                 matcher_group(command=bridge_command_for(tool.name, "sessionStart"))
-            ],
-            "beforeSubmitPrompt": [
-                matcher_group(command=bridge_command_for(tool.name, "beforeSubmitPrompt"))
             ],
             "beforeShellExecution": [
                 matcher_group(command=bridge_command_for(tool.name, "beforeShellExecution"))
@@ -800,7 +785,9 @@ def render_cursor_config(tool: ToolConfig) -> tuple[str, list[str]]:
         },
     }
     notes = [
-        "Cursor Beta hooks are still evolving, so this example intentionally starts with session, prompt, shell, and stop events only.",
+        "Cursor Beta hooks are still evolving, so this example intentionally starts with session, shell, and stop events only.",
+        "This starter intentionally skips beforeSubmitPrompt so the bridge stays observer-only and cannot feed extra context into prompt submission.",
+        "The launcher exits immediately and lets the bridge normalize events in the background so Cursor's shell path stays lightweight.",
         "If you validate this in Cursor CLI first, start with beforeShellExecution and afterShellExecution because those are the safest observable events.",
         "The official docs expose additional per-hook options like matcher, failClosed, and loop_limit, but this starter keeps the shape minimal.",
     ]
@@ -816,7 +803,7 @@ function emitHookEvent(eventName: string, payload: unknown) {{
     const child = spawn(
       "python3",
       [
-        "{HOOK_BRIDGE_PATH}",
+        "{HOOK_LAUNCHER_PATH}",
         "--tool",
         "{tool.name}",
         "--event-name",
@@ -835,17 +822,13 @@ function emitHookEvent(eventName: string, payload: unknown) {{
         resolve();
         return;
       }}
-      reject(new Error(`hook bridge exited with code ${{code}}`));
+      reject(new Error(`hook launcher exited with code ${{code}}`));
     }});
   }});
 }}
 
 hooks.register("SessionStart", async (payload) => {{
   await emitHookEvent("SessionStart", payload);
-}});
-
-hooks.register("UserPromptSubmit", async (payload) => {{
-  await emitHookEvent("UserPromptSubmit", payload);
 }});
 
 hooks.register("PreToolUse", async (payload) => {{
@@ -873,7 +856,7 @@ def emit_hook_event(event_name: str, payload: dict) -> None:
     subprocess.run(
         [
             "python3",
-            "{HOOK_BRIDGE_PATH}",
+            "{HOOK_LAUNCHER_PATH}",
             "--tool",
             "{tool.name}",
             "--event-name",
@@ -887,7 +870,6 @@ def emit_hook_event(event_name: str, payload: dict) -> None:
 
 def register_codebuddy_hooks(hooks) -> None:
     hooks.register("SessionStart", lambda payload: emit_hook_event("SessionStart", payload))
-    hooks.register("UserPromptSubmit", lambda payload: emit_hook_event("UserPromptSubmit", payload))
     hooks.register("PreToolUse", lambda payload: emit_hook_event("PreToolUse", payload))
     hooks.register("PostToolUse", lambda payload: emit_hook_event("PostToolUse", payload))
     hooks.register("PostToolUseFailure", lambda payload: emit_hook_event("PostToolUseFailure", payload))
@@ -896,8 +878,9 @@ def register_codebuddy_hooks(hooks) -> None:
 
     notes = [
         "CodeBuddy CLI / Agent SDK hooks are registered in code, so this scaffold gives you copy-pasteable TypeScript and Python entrypoints rather than a settings file.",
-        "Keep the event names aligned with your runtime: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, and SessionEnd.",
-        "The bridge expects JSON on stdin and will append normalized events plus refresh snapshot.json automatically.",
+        "The launcher expects JSON on stdin, returns immediately, and lets the bridge append normalized events plus refresh snapshot.json in the background.",
+        "Prompt-submission hooks are intentionally omitted so the bridge stays observer-only and never participates in prompt shaping.",
+        "Keep the event names aligned with your runtime: SessionStart, PreToolUse, PostToolUse, PostToolUseFailure, and SessionEnd.",
     ]
     return ts_contents, py_contents, notes
 
@@ -1008,7 +991,15 @@ def install_user(tool_name: str) -> dict[str, Any]:
     else:
         raise SystemExit("User-scope live install is currently supported only for codex-cli, claude-code, and codebuddy-ide.")
 
-    merged_payload, additions = merge_hook_payload(existing_payload, desired)
+    reconciled_payload = existing_payload
+    removed_legacy_groups = 0
+    if existing_manifest and isinstance(existing_manifest.get("managed_hooks"), dict):
+        reconciled_payload, removed_legacy_groups = remove_hook_payload(
+            existing_payload,
+            existing_manifest["managed_hooks"],
+        )
+
+    merged_payload, additions = merge_hook_payload(reconciled_payload, desired)
 
     MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
     if existing_manifest:
@@ -1032,7 +1023,7 @@ def install_user(tool_name: str) -> dict[str, Any]:
         _, feature_action = ensure_codex_feature_enabled()
     elif tool_name in {"claude-code", "codebuddy-ide"}:
         feature_action = "not-applicable"
-    if additions > 0 or not hooks_existed_before:
+    if additions > 0 or removed_legacy_groups > 0 or not hooks_existed_before:
         write_json_file(write_path, merged_payload)
         write_path.chmod(0o600)
 
@@ -1048,6 +1039,7 @@ def install_user(tool_name: str) -> dict[str, Any]:
         "feature_enabled_before": feature_enabled_before,
         "feature_action": feature_action,
         "added_group_count": additions,
+        "removed_legacy_group_count": removed_legacy_groups,
         "managed_hooks": desired,
     }
     write_json_file(manifest_path, manifest)
@@ -1062,6 +1054,7 @@ def install_user(tool_name: str) -> dict[str, Any]:
         "feature_enabled_before": feature_enabled_before,
         "feature_action": feature_action,
         "added_group_count": additions,
+        "removed_legacy_group_count": removed_legacy_groups,
     }
 
 

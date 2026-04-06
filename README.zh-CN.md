@@ -4,7 +4,7 @@
 
 一个本地优先的 Kanban 看板，用来监督多个 AI 代理在不同项目中的工作。
 
-Relayboard 会把原生 hooks、wrapper 事件和本地快照整理成一块安静清晰的工作流白板，帮你快速回答四个问题：
+Relayboard 会把原生 hooks、wrapper 事件、本地 transcript / 日志，以及本地快照整理成一块安静清晰的工作流白板，帮你快速回答四个问题：
 
 - 现在有哪些任务正在运行？
 - 哪些任务在等我接手？
@@ -13,7 +13,7 @@ Relayboard 会把原生 hooks、wrapper 事件和本地快照整理成一块安�
 
 没有云同步。没有远程控制面。没有必须常驻的 daemon。所有数据都保存在你可以直接检查的本地文件里。
 
-当前版本：`0.1.0`  
+当前版本：`0.1.1`
 更新记录：[CHANGELOG.md](CHANGELOG.md)  
 架构说明：[ARCHITECTURE.md](ARCHITECTURE.md)  
 快速开始：[QUICKSTART.md](QUICKSTART.md)  
@@ -39,9 +39,11 @@ Relayboard 用五条工作流泳道，把这些状态放到同一块板上：
 - 已验证的用户级 hook 安装：`codex-cli`、`claude-code`、`codebuddy-ide`
 - 基于 wrapper 的生命周期采集：`scripts/run_with_event.py`
 - 日常启动器：`scripts/bin/codexw` 和 `scripts/bin/claudew`
-- 原生 hook 桥接：`scripts/hook_event_bridge.py`
+- 只观察、不干预的原生 hook 采集：`scripts/hook_event_async.py` 和 `scripts/hook_event_bridge.py`
+- 基于 transcript / 日志的派生事件采集：`scripts/collect_log_events.py`
 - 本地快照输出：`data/snapshot.json`
 - 实时 hook / 安装状态：`data/hook_status.json`
+- 日志采集游标和来源状态：`data/source_cursors.json`、`data/source_status.json`
 - 不污染真实数据的原生 hook dry-run 验证
 - UI 中的主题和语言切换
 
@@ -73,7 +75,10 @@ source shell/agents-whiteboard.bash
 
 ```text
 launcher / wrapper / native hooks
+tool transcripts / debug logs
   -> data/events.ndjson
+  -> data/derived_events.ndjson
+  -> scripts/collect_log_events.py
   -> scripts/generate_snapshot.py
   -> data/snapshot.json
   -> data/hook_status.json
@@ -87,6 +92,15 @@ launcher / wrapper / native hooks
 - 原子化快照写入
 - 显式的工作流规则
 - 没有云依赖
+
+## Hook 安全边界
+
+Relayboard 的 hooks 默认只做观察，不参与 prompt 路径。
+
+- 默认不注册 prompt-submission hooks
+- 托管 hooks 会先通过 `scripts/hook_event_async.py` 立即返回，再在后台完成归一化和快照刷新
+- 不会通过 hook stdout 把 prompt 文本回灌给宿主 AI
+- `进行中` 和 `待你处理` 由实时 hook 决定，transcript / 日志只做补全和纠错
 
 ## 支持的工具
 
@@ -104,6 +118,22 @@ launcher / wrapper / native hooks
 ### Wrapper 兜底
 
 任何可以通过 `scripts/run_with_event.py` 启动的工具，都可以把生命周期事件发进 Relayboard；即使它的原生 hook 能力还没有被验证，也照样可用。
+
+### Transcript / 日志补全
+
+Relayboard 现在还能从下面这些本地文件里补提任务信息：
+
+- `~/.codex/sessions/**/*.jsonl`，以及兼容旧的 `~/.codex/sessions/*.json`
+- `~/.claude/projects/**/*.jsonl`
+- `~/.codebuddy/projects/**/*.jsonl`
+- Cursor 的 `cursor.hooks*.log`，先用于 hooks 配置和诊断类信息
+
+主板聚焦规则：
+
+- `异常箱` 只显示最近 30 分钟内的明确失败 / 报错 / 阻塞
+- `待继续` 只显示最近 1 周内动过、但今天没有对应 hook 回来的任务
+- `进行中` 只显示 hook / wrapper 仍在回报的实时运行任务，不让 transcript 推断结果挤进来
+- `待你处理` 只显示今天有 hook、但 AI 已经停下并把球交回给你的任务
 
 ## 常用命令
 
@@ -178,13 +208,19 @@ python3 scripts/dry_run_hooks.py --tool codebuddy-ide
 python3 scripts/dry_run_hooks.py --tool codebuddy-cli
 ```
 
+采集 transcript / 日志派生事件：
+
+```bash
+python3 scripts/collect_log_events.py --print-summary
+```
+
 ## 项目结构
 
 ```text
 relayboard/
 ├── web/                  UI
-├── data/                 本地事件日志和快照
-├── scripts/              发射器、wrapper、安装器、服务端
+├── data/                 本地事件日志、派生日志、快照、来源游标
+├── scripts/              发射器、wrapper、采集器、安装器、服务端
 │   ├── bin/              日常启动器：codexw / claudew
 │   └── examples/         wrapper 示例
 ├── shell/                shell 集成片段
@@ -201,6 +237,8 @@ relayboard/
 自动配置补丁的范围被刻意限制得很窄。
 
 - 只有在确认回滚安全的工具上，才提供已验证的用户级自动安装
+- 托管安装会刻意跳过 `UserPromptSubmit` / `beforeSubmitPrompt`
+- 托管原生 hooks 统一走异步启动器，避免白板采集停在宿主 AI 的前台执行链路里
 - 其他工具都停留在 `detect -> guide -> render -> dry-run`
 - 当原生 hooks 不够确定时，wrapper 采集仍然是最诚实的兜底方案
 

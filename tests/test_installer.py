@@ -80,12 +80,12 @@ class InstallerTests(unittest.TestCase):
                 result = install_hooks.render_template("codex-cli")
                 self.assertEqual(result["starter_events"], ["SessionStart", "Stop"])
                 self.assertEqual(result["starter_hooks"][0]["event"], "SessionStart")
-                self.assertIn("hook_event_bridge.py", result["hook_bridge_command"])
+                self.assertIn("hook_event_async.py", result["hook_bridge_command"])
 
     def test_render_config_returns_project_scoped_example(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo_root = Path(temp_dir) / "repo"
-            hook_bridge_path = repo_root / "scripts" / "hook_event_bridge.py"
+            hook_launcher_path = repo_root / "scripts" / "hook_event_async.py"
             project_config = repo_root / ".claude" / "settings.json"
             tool = install_hooks.ToolConfig(
                 name="claude-code",
@@ -100,20 +100,22 @@ class InstallerTests(unittest.TestCase):
                 ],
             )
             with mock.patch.object(install_hooks, "ROOT", repo_root):
-                with mock.patch.object(install_hooks, "HOOK_BRIDGE_PATH", hook_bridge_path):
+                with mock.patch.object(install_hooks, "HOOK_LAUNCHER_PATH", hook_launcher_path):
                     with mock.patch.object(install_hooks, "get_supported_tools", return_value={"claude-code": tool}):
                         result = install_hooks.render_config("claude-code")
 
         self.assertEqual(result["target_path"], str(project_config))
         self.assertEqual(result["example_path"], str(project_config.with_name("settings.json.example")))
-        self.assertIn("hook_event_bridge.py", result["contents"])
+        self.assertIn("hook_event_async.py", result["contents"])
         self.assertIn('"hooks"', result["contents"])
-        self.assertEqual(json.loads(result["contents"])["hooks"]["Stop"][0]["hooks"][0]["type"], "command")
+        payload = json.loads(result["contents"])
+        self.assertEqual(payload["hooks"]["Stop"][0]["hooks"][0]["type"], "command")
+        self.assertNotIn("UserPromptSubmit", payload["hooks"])
 
     def test_write_example_writes_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo_root = Path(temp_dir) / "repo"
-            hook_bridge_path = repo_root / "scripts" / "hook_event_bridge.py"
+            hook_launcher_path = repo_root / "scripts" / "hook_event_async.py"
             project_config = repo_root / ".cursor" / "hooks.json"
             tool = install_hooks.ToolConfig(
                 name="cursor",
@@ -128,7 +130,7 @@ class InstallerTests(unittest.TestCase):
                 ],
             )
             with mock.patch.object(install_hooks, "ROOT", repo_root):
-                with mock.patch.object(install_hooks, "HOOK_BRIDGE_PATH", hook_bridge_path):
+                with mock.patch.object(install_hooks, "HOOK_LAUNCHER_PATH", hook_launcher_path):
                     with mock.patch.object(install_hooks, "get_supported_tools", return_value={"cursor": tool}):
                         result = install_hooks.write_example("cursor")
 
@@ -137,11 +139,12 @@ class InstallerTests(unittest.TestCase):
             contents = json.loads(example_path.read_text(encoding="utf-8"))
             self.assertEqual(contents["version"], 1)
             self.assertIn("beforeShellExecution", contents["hooks"])
+            self.assertNotIn("beforeSubmitPrompt", contents["hooks"])
 
     def test_render_config_returns_codebuddy_cli_sdk_examples(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo_root = Path(temp_dir) / "repo"
-            hook_bridge_path = repo_root / "scripts" / "hook_event_bridge.py"
+            hook_launcher_path = repo_root / "scripts" / "hook_event_async.py"
             tool = install_hooks.ToolConfig(
                 name="codebuddy-cli",
                 config_path=repo_root / ".codebuddy" / "agent-sdk.example.ts",
@@ -155,18 +158,21 @@ class InstallerTests(unittest.TestCase):
                 ],
             )
             with mock.patch.object(install_hooks, "ROOT", repo_root):
-                with mock.patch.object(install_hooks, "HOOK_BRIDGE_PATH", hook_bridge_path):
+                with mock.patch.object(install_hooks, "HOOK_LAUNCHER_PATH", hook_launcher_path):
                     with mock.patch.object(install_hooks, "get_supported_tools", return_value={"codebuddy-cli": tool}):
                         result = install_hooks.render_config("codebuddy-cli")
 
         self.assertEqual(result["target_path"], str(repo_root / ".codebuddy" / "agent-sdk.example.ts"))
         self.assertIn('hooks.register("PostToolUseFailure"', result["contents"])
+        self.assertIn("hook_event_async.py", result["contents"])
+        self.assertNotIn('hooks.register("UserPromptSubmit"', result["contents"])
+        self.assertNotIn('emit_hook_event("UserPromptSubmit"', result["extra_files"][0]["contents"])
         self.assertEqual(result["extra_files"][0]["path"], str(repo_root / ".codebuddy" / "agent-sdk.example.py"))
 
     def test_write_example_writes_codebuddy_cli_sdk_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo_root = Path(temp_dir) / "repo"
-            hook_bridge_path = repo_root / "scripts" / "hook_event_bridge.py"
+            hook_launcher_path = repo_root / "scripts" / "hook_event_async.py"
             tool = install_hooks.ToolConfig(
                 name="codebuddy-cli",
                 config_path=repo_root / ".codebuddy" / "agent-sdk.example.ts",
@@ -180,7 +186,7 @@ class InstallerTests(unittest.TestCase):
                 ],
             )
             with mock.patch.object(install_hooks, "ROOT", repo_root):
-                with mock.patch.object(install_hooks, "HOOK_BRIDGE_PATH", hook_bridge_path):
+                with mock.patch.object(install_hooks, "HOOK_LAUNCHER_PATH", hook_launcher_path):
                     with mock.patch.object(install_hooks, "get_supported_tools", return_value={"codebuddy-cli": tool}):
                         result = install_hooks.write_example("codebuddy-cli")
 
@@ -377,6 +383,91 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(merged["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo existing")
             self.assertEqual(merged["hooks"]["PreToolUse"][1]["hooks"][0]["command"], "echo managed")
             self.assertTrue((temp_root / "manifests" / "claude-code.user.json").exists())
+
+    def test_install_user_reconciles_old_managed_prompt_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            hooks_path = temp_root / "hooks.json"
+            config_path = temp_root / "config.toml"
+            hooks_path.write_text(
+                json.dumps(
+                    {
+                        "hooks": {
+                            "UserPromptSubmit": [
+                                {
+                                    "hooks": [{"type": "command", "command": "echo old-prompt"}],
+                                }
+                            ],
+                            "PreToolUse": [
+                                {
+                                    "matcher": "custom",
+                                    "hooks": [{"type": "command", "command": "echo existing"}],
+                                }
+                            ],
+                        }
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            config_path.write_text('[features]\ncodex_hooks = true\n', encoding="utf-8")
+            manifest_dir = temp_root / "manifests"
+            manifest_dir.mkdir(parents=True, exist_ok=True)
+            (manifest_dir / "codex-cli.user.json").write_text(
+                json.dumps(
+                    {
+                        "tool": "codex-cli",
+                        "config_path": str(config_path),
+                        "hooks_path": str(hooks_path),
+                        "config_backup_path": str(config_path.with_suffix(".bak")),
+                        "hooks_backup_path": str(hooks_path.with_suffix(".bak")),
+                        "hooks_existed_before": True,
+                        "feature_enabled_before": True,
+                        "managed_hooks": {
+                            "hooks": {
+                                "UserPromptSubmit": [
+                                    {
+                                        "hooks": [{"type": "command", "command": "echo old-prompt"}],
+                                    }
+                                ]
+                            }
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            desired = {
+                "contents": json.dumps(
+                    {
+                        "hooks": {
+                            "PreToolUse": [
+                                {
+                                    "matcher": "Bash",
+                                    "hooks": [{"type": "command", "command": "echo managed"}],
+                                }
+                            ],
+                            "Stop": [
+                                {
+                                    "hooks": [{"type": "command", "command": "echo stop"}],
+                                }
+                            ],
+                        }
+                    }
+                )
+            }
+            with mock.patch.object(install_hooks, "MANIFEST_DIR", manifest_dir):
+                with mock.patch.object(install_hooks, "codex_config_path", return_value=config_path):
+                    with mock.patch.object(install_hooks, "codex_hooks_path", return_value=hooks_path):
+                        with mock.patch.object(install_hooks, "ensure_codex_feature_enabled", return_value=(True, "already-enabled")):
+                            with mock.patch.object(install_hooks, "render_config", return_value=desired):
+                                result = install_hooks.install_user("codex-cli")
+
+            merged = json.loads(hooks_path.read_text(encoding="utf-8"))
+            self.assertNotIn("UserPromptSubmit", merged["hooks"])
+            self.assertEqual(merged["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "echo existing")
+            self.assertEqual(merged["hooks"]["PreToolUse"][1]["hooks"][0]["command"], "echo managed")
+            self.assertEqual(result["removed_legacy_group_count"], 1)
 
     def test_uninstall_user_claude_removes_only_managed_hooks(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -4,7 +4,7 @@
 
 Local-first Kanban board for supervising multiple AI agents across projects.
 
-Relayboard turns native hooks, wrapper events, and local snapshots into a calm workflow board. It helps you answer four questions fast:
+Relayboard turns native hooks, wrapper events, local transcripts, and local snapshots into a calm workflow board. It helps you answer four questions fast:
 
 - What is running right now?
 - What is waiting for my input?
@@ -13,7 +13,7 @@ Relayboard turns native hooks, wrapper events, and local snapshots into a calm w
 
 No cloud sync. No remote control plane. No daemon required. Everything lives in local files you can inspect.
 
-Current version: `0.1.0`  
+Current version: `0.1.1`
 Release notes: [CHANGELOG.md](CHANGELOG.md)  
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)  
 Quickstart: [QUICKSTART.md](QUICKSTART.md)  
@@ -39,9 +39,11 @@ It is designed to stay quiet by default, surface risk first, and keep human hand
 - Verified user-scope hook installs for `codex-cli`, `claude-code`, and `codebuddy-ide`
 - Wrapper-based lifecycle capture through `scripts/run_with_event.py`
 - Daily launchers via `scripts/bin/codexw` and `scripts/bin/claudew`
-- Native-hook bridge via `scripts/hook_event_bridge.py`
+- Observer-only native-hook ingestion via `scripts/hook_event_async.py` and `scripts/hook_event_bridge.py`
+- Transcript / log-derived events via `scripts/collect_log_events.py`
 - Local snapshots in `data/snapshot.json`
 - Live hook/install status in `data/hook_status.json`
+- Log source cursor / status tracking in `data/source_cursors.json` and `data/source_status.json`
 - Dry-run native hook verification without touching your real board data
 - Theme and language switching in the UI
 
@@ -73,7 +75,10 @@ source shell/agents-whiteboard.bash
 
 ```text
 launcher / wrapper / native hooks
+tool transcripts / debug logs
   -> data/events.ndjson
+  -> data/derived_events.ndjson
+  -> scripts/collect_log_events.py
   -> scripts/generate_snapshot.py
   -> data/snapshot.json
   -> data/hook_status.json
@@ -87,6 +92,15 @@ The board is useful only if people trust it, so the architecture stays intention
 - atomic snapshot writes
 - explicit workflow rules
 - no cloud dependency
+
+## Hook Safety
+
+Relayboard hooks are intentionally observer-only.
+
+- Relayboard does not register prompt-submission hooks by default
+- Managed hooks return immediately through `scripts/hook_event_async.py`, then hand off normalization in the background
+- Prompt text is never fed back into the host AI through hook stdout
+- Live hook state decides `Running` and `Waiting on you`, while transcripts and logs only backfill or enrich
 
 ## Supported Tools
 
@@ -104,6 +118,22 @@ The board is useful only if people trust it, so the architecture stays intention
 ### Wrapper fallback
 
 Anything you can launch through `scripts/run_with_event.py` can emit lifecycle events into Relayboard, even if the native hook surface is not yet verified.
+
+### Transcript / log backfill
+
+Relayboard can also recover task state from:
+
+- `~/.codex/sessions/**/*.jsonl` plus legacy `~/.codex/sessions/*.json`
+- `~/.claude/projects/**/*.jsonl`
+- `~/.codebuddy/projects/**/*.jsonl`
+- Cursor `cursor.hooks*.log` files for configuration and hook-health diagnostics
+
+Board focus rules:
+
+- `Needs attention` shows only explicit failures from the last 30 minutes
+- `Ready to continue` shows only tasks touched within the last week that have no hook activity today
+- `Running` shows only live hook / wrapper activity, not transcript-only inference
+- `Waiting on you` shows only tasks with hook activity today where the AI has already stopped for a user handoff
 
 ## Common Commands
 
@@ -178,13 +208,19 @@ python3 scripts/dry_run_hooks.py --tool codebuddy-ide
 python3 scripts/dry_run_hooks.py --tool codebuddy-cli
 ```
 
+Collect transcript / log-derived events:
+
+```bash
+python3 scripts/collect_log_events.py --print-summary
+```
+
 ## Project Map
 
 ```text
 relayboard/
 ├── web/                  UI
-├── data/                 local event log and snapshots
-├── scripts/              emitters, wrappers, installers, server
+├── data/                 local event logs, derived logs, snapshots, source cursors
+├── scripts/              emitters, wrappers, collectors, installers, server
 │   ├── bin/              daily launchers: codexw / claudew
 │   └── examples/         example wrappers
 ├── shell/                shell integration snippets
@@ -201,6 +237,8 @@ relayboard/
 Automatic config patching is intentionally narrow.
 
 - Verified user-scope auto-install exists only where rollback is known to be safe
+- Managed hook installs intentionally skip `UserPromptSubmit` / `beforeSubmitPrompt`
+- Managed native hooks use the async launcher so whiteboard ingestion stays off the host AI foreground path
 - Everything else stays on `detect -> guide -> render -> dry-run`
 - Wrapper capture remains the honest fallback when native hooks are uncertain
 

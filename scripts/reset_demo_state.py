@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +16,9 @@ from scripts.generate_snapshot import atomic_write_json, load_events, reduce_eve
 
 EVENTS_PATH = ROOT / "data" / "events.ndjson"
 SNAPSHOT_PATH = ROOT / "data" / "snapshot.json"
+DERIVED_EVENTS_PATH = ROOT / "data" / "derived_events.ndjson"
+SOURCE_CURSORS_PATH = ROOT / "data" / "source_cursors.json"
+SOURCE_STATUS_PATH = ROOT / "data" / "source_status.json"
 
 BASELINE_EVENTS = [
     {
@@ -61,11 +65,33 @@ BASELINE_EVENTS = [
 
 
 def reset_demo_state() -> dict[str, int]:
+    now = datetime.now(UTC)
+    runtime_events = [
+        {
+            **BASELINE_EVENTS[0],
+            "timestamp": (now - timedelta(minutes=12)).isoformat().replace("+00:00", "Z"),
+        },
+        {
+            **BASELINE_EVENTS[1],
+            "timestamp": (now - timedelta(hours=6)).isoformat().replace("+00:00", "Z"),
+        },
+        {
+            **BASELINE_EVENTS[2],
+            "timestamp": (now - timedelta(days=1)).isoformat().replace("+00:00", "Z"),
+        },
+        {
+            **BASELINE_EVENTS[3],
+            "timestamp": (now - timedelta(minutes=8)).isoformat().replace("+00:00", "Z"),
+        },
+    ]
     EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     EVENTS_PATH.write_text(
-        "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in BASELINE_EVENTS),
+        "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in runtime_events),
         encoding="utf-8",
     )
+    for path in (DERIVED_EVENTS_PATH, SOURCE_CURSORS_PATH, SOURCE_STATUS_PATH):
+        if path.exists():
+            path.unlink()
     events, _ = load_events(EVENTS_PATH)
     snapshot = reduce_events(events)
     atomic_write_json(snapshot, SNAPSHOT_PATH)

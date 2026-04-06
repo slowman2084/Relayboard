@@ -47,6 +47,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"hello": "world"})
 
     def test_blocked_task_moves_into_attention_lane(self) -> None:
+        now = datetime(2026, 4, 4, 10, 20, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "events.ndjson"
             path.write_text(
@@ -66,11 +67,12 @@ class SnapshotTests(unittest.TestCase):
                 encoding="utf-8",
             )
             events, _ = load_events(path)
-            snapshot = reduce_events(events)
+            snapshot = reduce_events(events, now=now)
             self.assertEqual(len(snapshot["tasks"]["needs_attention"]), 1)
             self.assertEqual(snapshot["tasks"]["needs_attention"][0]["attention_reason"], "blocked")
 
-    def test_stale_doing_task_stays_in_running_lane(self) -> None:
+    def test_stale_doing_task_from_live_source_moves_to_verify_lane(self) -> None:
+        now = datetime(2026, 4, 4, 11, 0, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "events.ndjson"
             path.write_text(
@@ -90,9 +92,9 @@ class SnapshotTests(unittest.TestCase):
                 encoding="utf-8",
             )
             events, _ = load_events(path)
-            snapshot = reduce_events(events)
-            task = snapshot["workflow_lanes"]["running"][0]
-            self.assertEqual(task["display_lane"], "RUNNING")
+            snapshot = reduce_events(events, now=now)
+            task = snapshot["workflow_lanes"]["verify"][0]
+            self.assertEqual(task["display_lane"], "VERIFY")
             self.assertEqual(task["risk_badges"], [])
 
     def test_old_done_task_does_not_get_stale_risk_badge(self) -> None:
@@ -121,7 +123,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(task["workflow_stage"], "DONE")
             self.assertEqual(task["display_lane"], "DONE")
 
-    def test_stopped_task_within_thirty_days_stays_in_ready_lane(self) -> None:
+    def test_stopped_task_within_one_week_stays_in_ready_lane(self) -> None:
         now = datetime(2026, 4, 5, 12, 0, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "events.ndjson"
@@ -135,7 +137,7 @@ class SnapshotTests(unittest.TestCase):
                         "task_title": "继续把第三章改顺。",
                         "status": "done",
                         "progress_text": "Session ended.",
-                        "timestamp": (now - timedelta(days=10)).isoformat().replace("+00:00", "Z"),
+                        "timestamp": (now - timedelta(days=3)).isoformat().replace("+00:00", "Z"),
                     }
                 )
                 + "\n",
@@ -147,6 +149,32 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["workflow_counts"]["ready"], 1)
         self.assertEqual(snapshot["summary"]["workflow_counts"]["done"], 0)
         self.assertEqual(snapshot["workflow_lanes"]["ready"][0]["done_reason"], None)
+
+    def test_ready_like_task_older_than_one_week_is_hidden_from_main_board(self) -> None:
+        now = datetime(2026, 4, 5, 12, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                json.dumps(
+                    {
+                        "event_id": "evt-1",
+                        "tool": "codex-cli",
+                        "project_path": "/tmp/demo",
+                        "session_hint": "hidden-ready",
+                        "task_title": "继续补完发布说明。",
+                        "status": "done",
+                        "progress_text": "Session ended.",
+                        "timestamp": (now - timedelta(days=10)).isoformat().replace("+00:00", "Z"),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            events, _ = load_events(path)
+            snapshot = reduce_events(events, now=now)
+
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["ready"], 0)
+        self.assertEqual(snapshot["summary"]["total"], 0)
 
     def test_stopped_task_after_thirty_days_moves_to_done_lane(self) -> None:
         now = datetime(2026, 4, 5, 12, 0, tzinfo=UTC)
@@ -241,10 +269,10 @@ class SnapshotTests(unittest.TestCase):
             }
             snapshot = reduce_events(events, now=now, lane_overrides=overrides)
 
-        self.assertEqual(snapshot["summary"]["workflow_counts"]["running"], 1)
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["verify"], 1)
         self.assertEqual(snapshot["summary"]["workflow_counts"]["done"], 0)
 
-    def test_recent_stopped_task_without_completion_signal_maps_to_ready_lane(self) -> None:
+    def test_recent_stopped_task_without_completion_signal_maps_to_verify_lane(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "events.ndjson"
             now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -266,8 +294,8 @@ class SnapshotTests(unittest.TestCase):
             )
             events, _ = load_events(path)
             snapshot = reduce_events(events)
-            task = snapshot["workflow_lanes"]["ready"][0]
-            self.assertEqual(task["display_lane"], "READY")
+            task = snapshot["workflow_lanes"]["verify"][0]
+            self.assertEqual(task["display_lane"], "VERIFY")
 
     def test_done_task_waiting_for_human_maps_to_verify_lane(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -413,11 +441,163 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(snapshot["summary"]["total"], 1)
         self.assertEqual(snapshot["workflow_lanes"]["running"][0]["task_title"], "第三章开头改成先打命门，再展开论证")
 
+    def test_log_only_handoff_today_stays_in_ready_lane(self) -> None:
+        now = datetime(2026, 4, 6, 8, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                json.dumps(
+                    {
+                        "event_id": "evt-1",
+                        "tool": "claude-code",
+                        "project_path": "/tmp/demo",
+                        "session_hint": "log-handoff",
+                        "task_title": "如果你愿意，我下一步可以继续把剩余检查项补完。",
+                        "status": "done",
+                        "progress_text": "Ready when you are.",
+                        "source_kind": "claude-project-jsonl",
+                        "timestamp": "2026-04-06T07:30:00Z",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            events, _ = load_events(path)
+            snapshot = reduce_events(events, now=now)
+
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["verify"], 0)
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["ready"], 1)
+        self.assertEqual(snapshot["workflow_lanes"]["ready"][0]["source_kind"], "claude-project-jsonl")
+
+    def test_low_signal_derived_task_is_hidden(self) -> None:
+        now = datetime(2026, 4, 6, 8, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                json.dumps(
+                    {
+                        "event_id": "evt-1",
+                        "tool": "codex-cli",
+                        "project_path": "/tmp/demo",
+                        "session_hint": "noise-1",
+                        "task_title": "$design-shotgun",
+                        "status": "doing",
+                        "progress_text": "Prompt submitted: 1",
+                        "source_kind": "codex-session-jsonl",
+                        "timestamp": "2026-04-06T07:30:00Z",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            events, _ = load_events(path)
+            snapshot = reduce_events(events, now=now)
+
+        self.assertEqual(snapshot["summary"]["total"], 0)
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["ready"], 0)
+
+    def test_derived_task_title_is_rescued_from_meaningful_progress(self) -> None:
+        now = datetime(2026, 4, 6, 8, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                json.dumps(
+                    {
+                        "event_id": "evt-1",
+                        "tool": "codex-cli",
+                        "project_path": "/tmp/demo",
+                        "session_hint": "skill-1",
+                        "task_title": "$office-hours",
+                        "status": "doing",
+                        "progress_text": "Prompt submitted: 我想制作一个微信小程序和 iOS App 的设计方案",
+                        "source_kind": "codex-session-jsonl",
+                        "timestamp": "2026-04-06T07:30:00Z",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            events, _ = load_events(path)
+            snapshot = reduce_events(events, now=now)
+
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["ready"], 1)
+        self.assertEqual(
+            snapshot["workflow_lanes"]["ready"][0]["task_title"],
+            "我想制作一个微信小程序和 iOS App 的设计方案",
+        )
+
+    def test_meaningful_progress_survives_weak_continue_prompt(self) -> None:
+        now = datetime(2026, 4, 6, 8, 0, tzinfo=UTC)
+        events = [
+            {
+                "event_id": "evt-1",
+                "tool": "codex-cli",
+                "project_path": "/tmp/demo",
+                "session_hint": "carry-summary",
+                "task_title": "Polish the settings page",
+                "status": "done",
+                "progress_text": "Implemented the settings page polish and prepared it for review.",
+                "source_kind": "codex-session-jsonl",
+                "timestamp": "2026-04-06T07:20:00Z",
+            },
+            {
+                "event_id": "evt-2",
+                "tool": "codex-cli",
+                "project_path": "/tmp/demo",
+                "session_hint": "carry-summary",
+                "task_title": "Polish the settings page",
+                "status": "doing",
+                "progress_text": "Prompt submitted: 继续",
+                "source_kind": "codex-session-jsonl",
+                "timestamp": "2026-04-06T07:30:00Z",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                "\n".join(json.dumps(item, ensure_ascii=False) for item in events) + "\n",
+                encoding="utf-8",
+            )
+            loaded_events, _ = load_events(path)
+            snapshot = reduce_events(loaded_events, now=now)
+
+        task = snapshot["workflow_lanes"]["ready"][0]
+        self.assertEqual(task["progress_text"], "Implemented the settings page polish and prepared it for review.")
+
+    def test_explicitly_completed_live_task_moves_to_done_lane(self) -> None:
+        now = datetime(2026, 4, 6, 8, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "events.ndjson"
+            path.write_text(
+                json.dumps(
+                    {
+                        "event_id": "evt-1",
+                        "tool": "codex-cli",
+                        "project_path": "/tmp/demo",
+                        "session_hint": "done-live",
+                        "task_title": "发布说明已完成",
+                        "status": "done",
+                        "progress_text": "Finished and published.",
+                        "source_kind": "hook",
+                        "timestamp": "2026-04-06T07:45:00Z",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            events, _ = load_events(path)
+            snapshot = reduce_events(events, now=now)
+
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["done"], 1)
+        self.assertEqual(snapshot["summary"]["workflow_counts"]["verify"], 0)
+        self.assertEqual(snapshot["workflow_lanes"]["done"][0]["display_lane"], "DONE")
+
     def test_empty_event_log_reports_no_tools_connected(self) -> None:
         snapshot = reduce_events([])
         self.assertEqual(snapshot["system_state"], "no_tools_connected")
 
     def test_only_explicit_errors_count_as_attention(self) -> None:
+        now = datetime(2026, 4, 4, 10, 20, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "events.ndjson"
             path.write_text(
@@ -453,11 +633,12 @@ class SnapshotTests(unittest.TestCase):
                 encoding="utf-8",
             )
             events, _ = load_events(path)
-            snapshot = reduce_events(events)
+            snapshot = reduce_events(events, now=now)
             reasons = [task["attention_reason"] for task in snapshot["tasks"]["needs_attention"]]
             self.assertEqual(reasons, ["blocked"])
             self.assertEqual(snapshot["summary"]["attention_breakdown"], {"blocked": 1})
-            self.assertEqual(len(snapshot["workflow_lanes"]["running"]), 1)
+            self.assertEqual(len(snapshot["workflow_lanes"]["running"]), 0)
+            self.assertEqual(len(snapshot["workflow_lanes"]["verify"]), 1)
 
     def test_reset_demo_state_restores_curated_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

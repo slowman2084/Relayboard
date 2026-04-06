@@ -25,6 +25,7 @@ def append_event(payload: dict[str, str]) -> dict[str, str]:
         "task_title": payload["task_title"],
         "status": payload["status"],
         "progress_text": payload.get("progress_text", ""),
+        "source_kind": payload.get("source_kind", "direct"),
         "timestamp": payload.get("timestamp")
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
@@ -41,6 +42,7 @@ def main() -> int:
     parser.add_argument("--status", required=True)
     parser.add_argument("--progress-text", default="")
     parser.add_argument("--session-hint", default="")
+    parser.add_argument("--source-kind", default="manual")
     parser.add_argument("--event-id")
     args = parser.parse_args()
 
@@ -53,6 +55,7 @@ def main() -> int:
             "task_title": args.task_title,
             "status": args.status,
             "progress_text": args.progress_text,
+            "source_kind": args.source_kind,
         }
     )
     print(json.dumps(event, ensure_ascii=False))

@@ -24,6 +24,7 @@ DATA_DIR = Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
 STATE_PATH = DATA_DIR / "hook_sessions.json"
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
 CODEX_SESSIONS_DIR = CODEX_HOME / "sessions"
+PROMPT_HOOK_ENV = "AGENTS_WHITEBOARD_ENABLE_PROMPT_HOOKS"
 
 VERIFY_KEYWORDS = (
     "verify",
@@ -52,14 +53,31 @@ VERIFY_KEYWORDS = (
 )
 
 WEAK_TITLE_EXACT = {
+    "a",
+    "b",
+    "c",
     "continue",
     "continue please",
     "go on",
     "keep going",
+    "k",
+    "kk",
+    "ok",
+    "okay",
     "please continue",
     "please keep going",
     "please resume",
     "resume",
+    "sure",
+    "yes",
+    "yep",
+    "好",
+    "好的",
+    "可以",
+    "行",
+    "收到",
+    "嗯",
+    "嗯嗯",
     "继续",
     "继续吧",
     "继续下去",
@@ -75,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tool", required=True)
     parser.add_argument("--event-name")
     parser.add_argument("--project-path", default=str(Path.cwd()))
+    parser.add_argument("--payload-file")
     parser.add_argument("--skip-snapshot-refresh", action="store_true")
     parser.add_argument("--print-result", action="store_true")
     return parser
@@ -105,6 +124,27 @@ def load_payload(stdin: io.TextIOBase) -> dict[str, Any]:
     if stdin.isatty():
         return {}
     raw = stdin.read().strip()
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def load_payload_file(path_value: str | None) -> dict[str, Any]:
+    if not path_value:
+        return {}
+
+    path = Path(path_value)
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        raw = ""
+    finally:
+        path.unlink(missing_ok=True)
+
     if not raw:
         return {}
     try:
@@ -154,6 +194,12 @@ def trim_title_candidate(value: str) -> str:
     cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
     cleaned = normalize_space(cleaned)
     cleaned = cleaned.lstrip("-*• \t")
+    previous = None
+    while cleaned and cleaned != previous:
+        previous = cleaned
+        cleaned = re.sub(r"^https?://\S+\s*", "", cleaned)
+        cleaned = re.sub(r"^(?:[$/][\w:.-]+)\s*", "", cleaned)
+        cleaned = cleaned.lstrip(":：-–—| \t")
     cleaned = re.split(r"(?<=[。！？!?])\s+|\n+", cleaned, maxsplit=1)[0]
     return cleaned.strip(" .。!！?？")
 
@@ -169,6 +215,12 @@ def is_weak_task_title(value: str | None) -> bool:
     if re.fullmatch(r"(请)?继续(吧|一下|下去)?", normalized):
         return True
     if re.fullmatch(r"(please )?(continue|resume|go on|keep going)( please)?", normalized):
+        return True
+    if re.fullmatch(r"[0-9]+", normalized):
+        return True
+    if normalized.startswith("http://") or normalized.startswith("https://"):
+        return True
+    if re.fullmatch(r"(?:[$/][\w:.-]+)+", normalized):
         return True
     if re.fullmatch(r"[a-z0-9-]+ session [0-9a-f]{8}", normalized):
         return True
@@ -387,8 +439,14 @@ def infer_status(event_name: str, payload: dict[str, Any]) -> str | None:
     return "doing"
 
 
+def prompt_hooks_enabled() -> bool:
+    return os.environ.get(PROMPT_HOOK_ENV, "").lower() in {"1", "true", "yes"}
+
+
 def should_ignore_event(event_name: str, payload: dict[str, Any], state_entry: dict[str, str]) -> bool:
     normalized = normalize_event_name(event_name)
+    if normalized in {"userpromptsubmit", "beforesubmitprompt"} and not prompt_hooks_enabled():
+        return True
     if normalized in {"sessionstart"} and not state_entry:
         return True
     if normalized in {"stop", "sessionend"} and not state_entry and not prompt_text_from_payload(payload):
@@ -432,6 +490,7 @@ def normalize_hook_event(
             "task_title": task_title,
             "status": status,
             "progress_text": progress_text,
+            "source_kind": "hook",
         },
         next_state,
     )
@@ -440,7 +499,7 @@ def normalize_hook_event(
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
-    payload = load_payload(sys.stdin)
+    payload = load_payload_file(args.payload_file) if args.payload_file else load_payload(sys.stdin)
     event_name = first_nonempty(payload.get("hook_event_name"), args.event_name) or "unknown"
     session_hint = session_hint_from_payload(payload)
 

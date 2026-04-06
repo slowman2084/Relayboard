@@ -5,8 +5,11 @@ Agents Whiteboard is a local-first supervision loop for multi-AI work.
 It is intentionally small:
 
 ```text
-launcher / wrapper
+launcher / wrapper / native hooks
+tool transcripts / debug logs
   -> append-only events.ndjson
+  -> append-only derived_events.ndjson
+  -> collect_log_events.py
   -> generate_snapshot.py
   -> snapshot.json
   -> hook_status.json
@@ -20,16 +23,29 @@ No daemon. No cloud sync. No remote control plane.
 ### Event ingestion
 
 - [emit_event.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/emit_event.py)
+- [hook_event_async.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_async.py)
 - [hook_event_bridge.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/hook_event_bridge.py)
 - [run_with_event.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/run_with_event.py)
+- [collect_log_events.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/collect_log_events.py)
 - [codexw](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/bin/codexw)
 - [claudew](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/bin/claudew)
 
 `emit_event.py` appends a single normalized event.
 
-`hook_event_bridge.py` is the native-hook entrypoint. It accepts vendor hook
-payloads on stdin, keeps lightweight session state in a local JSON file, emits
-normalized lifecycle events, and refreshes `snapshot.json`.
+`hook_event_async.py` is the managed hook entrypoint. It captures the vendor
+payload, returns immediately to the host tool, and launches background
+normalization so Relayboard does not sit on the AI's foreground execution path.
+
+`hook_event_bridge.py` is the normalizer. It accepts vendor hook payloads on
+stdin or through a temporary payload file, keeps lightweight session state in a
+local JSON file, emits normalized lifecycle events, and refreshes
+`snapshot.json`.
+
+The hook boundary is intentionally observer-only:
+
+- no prompt-submission hooks in managed installs
+- no hook stdout used to shape the host model prompt
+- no transcript-only inference allowed to create `Running` tasks
 
 For safe verification, ingestion scripts also honor `AGENTS_WHITEBOARD_DATA_DIR`.
 That lets us run isolated native-hook dry-runs without polluting the repo's
@@ -44,6 +60,24 @@ real `data/` directory.
 
 This is how we avoid pretending we have native tool hooks when we do not.
 
+`collect_log_events.py` is the transcript / debug-log sidecar. It scans local
+tool-owned files and writes derived events plus cursor state:
+
+- `data/derived_events.ndjson`
+- `data/source_cursors.json`
+- `data/source_status.json`
+
+Current log-backed sources:
+
+- Codex sessions from `~/.codex/sessions/**/*.jsonl`, plus legacy `*.json`
+- Claude Code project transcripts from `~/.claude/projects/**/*.jsonl`
+- CodeBuddy project transcripts from `~/.codebuddy/projects/**/*.jsonl`
+- Cursor `cursor.hooks*.log` files for hook-health diagnostics
+
+This keeps direct events and log-derived events separate. Hook / wrapper events
+stay the highest-confidence control-plane input, while transcripts and debug
+logs backfill or enrich state when live hooks are absent.
+
 ### Snapshot generation
 
 - [generate_snapshot.py](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/scripts/generate_snapshot.py)
@@ -51,14 +85,15 @@ This is how we avoid pretending we have native tool hooks when we do not.
 
 The snapshot generator:
 
-1. reads `data/events.ndjson`
-2. deduplicates by `event_id`
-3. derives `task_key`
-4. maps raw status into canonical state
-5. derives whiteboard workflow lanes
-6. computes attention reason and board summary
-6. writes `data/snapshot.json` atomically
-7. refreshes `data/hook_status.json` so the UI can show live install and smoke state
+1. refreshes transcript / log-derived events into `data/derived_events.ndjson`
+2. reads `data/events.ndjson` and `data/derived_events.ndjson`
+3. deduplicates by `event_id`
+4. derives `task_key`
+5. maps raw status into canonical state
+6. derives whiteboard workflow lanes
+7. computes attention reason and board summary
+8. writes `data/snapshot.json` atomically
+9. refreshes `data/hook_status.json` so the UI can show live install and smoke state
 
 Important rules:
 
@@ -109,7 +144,7 @@ So the real v1 contract is:
 3. `emit-capabilities()`
 4. `render-template()`
 5. `render-config()` / `write-example()` for project-local scaffolds
-6. launcher / wrapper or native-hook bridge usage
+6. launcher / wrapper or async native-hook launcher usage
 7. automatic install only after hook verification
 
 Codex, Claude, and CodeBuddy IDE are now the first user-scope exceptions: this
@@ -136,6 +171,13 @@ Each event carries:
 - `status`
 - `progress_text`
 - `timestamp`
+
+Derived events may also carry source metadata such as:
+
+- `source_kind`
+- `source_path`
+- `source_offset`
+- `confidence`
 
 Each reduced task carries:
 

@@ -194,6 +194,26 @@ function makeBadge(label, tone = label) {
   return span;
 }
 
+function taskHasLiveSignalToday(task) {
+  return Boolean(task.has_live_event_today);
+}
+
+function taskSourceIsDerived(task) {
+  return !["hook", "wrapper", "direct"].includes(String(task.source_kind || "direct"));
+}
+
+function appendTaskContextBadges(task, badges) {
+  if (task.display_lane === "VERIFY" && taskHasLiveSignalToday(task)) {
+    badges.appendChild(makeBadge(t().words.hookToday, "active"));
+  } else if (task.display_lane === "READY" && !taskHasLiveSignalToday(task)) {
+    badges.appendChild(makeBadge(t().words.noHookToday, "aging"));
+  }
+
+  if (task.display_lane !== "DONE" && taskSourceIsDerived(task)) {
+    badges.appendChild(makeBadge(t().words.logBackfill, "reason"));
+  }
+}
+
 function makeMetaRow(label, value, options = {}) {
   const row = document.createElement("div");
   row.className = "integration-row";
@@ -614,6 +634,8 @@ function renderTask(task) {
   if (task.attention_reason) {
     badges.appendChild(makeBadge(translateBadgeLabel(task.attention_reason), "reason"));
   }
+
+  appendTaskContextBadges(task, badges);
 
   node.querySelector(".age").textContent = formatRelativeAge(task.last_update_age, task.timestamp);
   const title = node.querySelector(".task-title");

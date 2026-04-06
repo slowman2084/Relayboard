@@ -45,14 +45,6 @@ def hook_fixture_sequence(tool: str, project_path: str) -> list[dict[str, Any]]:
             {
                 "session_id": session_id,
                 "cwd": project_path,
-                "hook_event_name": "UserPromptSubmit",
-                "prompt": "Verify the native hook dry-run pipeline.",
-                "last_assistant_message": "",
-                "model": "gpt-5.4",
-            },
-            {
-                "session_id": session_id,
-                "cwd": project_path,
                 "hook_event_name": "PreToolUse",
                 "tool_name": "Bash",
                 "tool_input": {"command": "echo native-hook-dry-run"},
@@ -82,13 +74,6 @@ def hook_fixture_sequence(tool: str, project_path: str) -> list[dict[str, Any]]:
                 "session_id": session_id,
                 "cwd": project_path,
                 "hook_event_name": "SessionStart",
-                "permission_mode": "default",
-            },
-            {
-                "session_id": session_id,
-                "cwd": project_path,
-                "hook_event_name": "UserPromptSubmit",
-                "prompt": "Verify the native hook dry-run pipeline.",
                 "permission_mode": "default",
             },
             {
@@ -128,13 +113,6 @@ def hook_fixture_sequence(tool: str, project_path: str) -> list[dict[str, Any]]:
             {
                 "session_id": session_id,
                 "cwd": project_path,
-                "hook_event_name": "UserPromptSubmit",
-                "prompt": "Draft release notes for the current sprint.",
-                "source": "sdk",
-            },
-            {
-                "session_id": session_id,
-                "cwd": project_path,
                 "hook_event_name": "PreToolUse",
                 "tool_name": "Bash",
                 "tool_input": {"command": "echo native-hook-dry-run"},
@@ -166,13 +144,6 @@ def hook_fixture_sequence(tool: str, project_path: str) -> list[dict[str, Any]]:
                 "generation_id": generation_id,
                 "workspace_roots": [project_path],
                 "hook_event_name": "sessionStart",
-            },
-            {
-                "conversation_id": conversation_id,
-                "generation_id": generation_id,
-                "workspace_roots": [project_path],
-                "hook_event_name": "beforeSubmitPrompt",
-                "prompt": "Verify the native hook dry-run pipeline.",
             },
             {
                 "conversation_id": conversation_id,
