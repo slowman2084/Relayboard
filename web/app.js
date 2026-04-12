@@ -211,6 +211,21 @@ function activeRuntimeCount() {
   return tools.reduce((sum, tool) => sum + Number(tool?.active_runtime_count || 0), 0);
 }
 
+function activeProcessCount() {
+  const tools = Array.isArray(currentHookStatus?.tools) ? currentHookStatus.tools : [];
+  return tools.reduce((sum, tool) => sum + Number(tool?.active_process_count || 0), 0);
+}
+
+function processGapMessage(processCount) {
+  if (isChinese()) {
+    return `进行中为空，但检测到 ${processCount} 个本地 AI 相关进程；说明这些会话还没命中 live hook 或 wrapper。`;
+  }
+  if (isJapanese()) {
+    return `進行中は空ですが、ローカル AI 関連プロセスを ${processCount} 件検出しました。これらのセッションはまだ live hook や wrapper に乗っていません。`;
+  }
+  return `Running is empty, but ${processCount} local AI-related processes are active. Those sessions are not hitting live hooks or wrappers yet.`;
+}
+
 function liveSignalState(toolStatus) {
   const timestamp = toolStatus?.latest_event?.timestamp || "";
   const value = timestampValue(timestamp);
@@ -278,6 +293,9 @@ function makeBadge(label, tone = label) {
 }
 
 function buildBadgeSpecs(task) {
+  if (task.is_weak_signal) {
+    return [{ label: t().words.weakSignal, tone: "aging" }];
+  }
   if (task.display_lane !== "ATTENTION") {
     return [];
   }
@@ -519,28 +537,123 @@ function classifyInProgressTasks(tasks) {
 
 function splitBoard(snapshot) {
   const taskPool = visibleTaskPool(snapshot);
+  let lanes;
   if (snapshot.workflow_lanes) {
-    return {
+    lanes = {
       attention: filterTasks(taskPool.filter((task) => task.display_lane === "ATTENTION")),
       ready: filterTasks(taskPool.filter((task) => task.display_lane === "READY")),
       running: filterTasks(taskPool.filter((task) => task.display_lane === "RUNNING")),
       verify: filterTasks(taskPool.filter((task) => task.display_lane === "VERIFY")),
       done: filterTasks(taskPool.filter((task) => task.display_lane === "DONE")),
     };
+  } else {
+    const filteredAttention = filterTasks(taskPool.filter((task) => task.display_lane === "ATTENTION"));
+    const filteredDone = filterTasks(taskPool.filter((task) => task.display_lane === "DONE"));
+    const inProgressBuckets = classifyInProgressTasks(
+      filterTasks(taskPool.filter((task) => task.display_lane !== "ATTENTION" && task.display_lane !== "DONE")),
+    );
+    lanes = {
+      attention: filteredAttention,
+      ready: inProgressBuckets.ready,
+      running: inProgressBuckets.running,
+      verify: inProgressBuckets.verify,
+      done: filteredDone,
+    };
   }
 
-  const filteredAttention = filterTasks(taskPool.filter((task) => task.display_lane === "ATTENTION"));
-  const filteredDone = filterTasks(taskPool.filter((task) => task.display_lane === "DONE"));
-  const inProgressBuckets = classifyInProgressTasks(
-    filterTasks(taskPool.filter((task) => task.display_lane !== "ATTENTION" && task.display_lane !== "DONE")),
-  );
-  return {
-    attention: filteredAttention,
-    ready: inProgressBuckets.ready,
-    running: inProgressBuckets.running,
-    verify: inProgressBuckets.verify,
-    done: filteredDone,
-  };
+  if (lanes.running.length === 0) {
+    lanes.running = [...lanes.running, ...buildWeakSignalTasks()];
+  }
+  return lanes;
+}
+
+function summarizeCommand(command) {
+  const compact = String(command || "").trim().replace(/\s+/g, " ");
+  if (!compact) {
+    return t().words.weakSignalHint;
+  }
+  if (compact.length <= 96) {
+    return compact;
+  }
+  return `${compact.slice(0, 93)}...`;
+}
+
+function weakSignalProjectLabel(toolStatus) {
+  if (isChinese()) {
+    return `${toolStatus.display_name || toolStatus.tool} · ${t().words.weakSignalGroup}`;
+  }
+  if (isJapanese()) {
+    return `${toolStatus.display_name || toolStatus.tool} ・ ${t().words.weakSignalGroup}`;
+  }
+  return `${toolStatus.display_name || toolStatus.tool} · ${t().words.weakSignalGroup}`;
+}
+
+function buildWeakSignalTasks() {
+  const tools = Array.isArray(currentHookStatus?.tools) ? currentHookStatus.tools : [];
+  const weakTasks = [];
+
+  tools.forEach((toolStatus) => {
+    const runtimeSessions = Array.isArray(toolStatus?.active_runtimes) ? toolStatus.active_runtimes : [];
+    const activeProcesses = Array.isArray(toolStatus?.active_processes) ? toolStatus.active_processes : [];
+
+    runtimeSessions.forEach((runtime, index) => {
+      weakTasks.push({
+        task_key: `weak-runtime::${toolStatus.tool}::${runtime.session_hint || index}`,
+        tool: toolStatus.tool,
+        project_path: weakSignalProjectLabel(toolStatus),
+        task_title: runtime.task_title || t().words.weakSignalGroup,
+        raw_status: "running",
+        progress_text: runtime.project_path
+          ? `${t().words.weakSignalHint} · ${runtime.project_path}`
+          : t().words.weakSignalHint,
+        timestamp: runtime.started_at || currentHookStatus?.generated_at || new Date().toISOString(),
+        last_update_age: "",
+        display_lane: "RUNNING",
+        workflow_stage: "RUNNING",
+        owner_type: "ai",
+        collaboration_kind: "solo",
+        linked_human_count: 0,
+        linked_ai_count: 0,
+        risk_badges: [],
+        attention_reason: null,
+        manual_lane_override: null,
+        pending_decision: null,
+        resolved_decision: null,
+        is_weak_signal: true,
+      });
+    });
+
+    if (runtimeSessions.length > 0) {
+      return;
+    }
+
+    activeProcesses.slice(0, 3).forEach((process, index) => {
+      weakTasks.push({
+        task_key: `weak-process::${toolStatus.tool}::${process.pid || index}`,
+        tool: toolStatus.tool,
+        project_path: weakSignalProjectLabel(toolStatus),
+        task_title: `${toolStatus.display_name || toolStatus.tool} process ${process.pid || ""}`.trim(),
+        raw_status: "running",
+        progress_text: summarizeCommand(process.command),
+        timestamp: currentHookStatus?.generated_at || new Date().toISOString(),
+        last_update_age: "",
+        display_lane: "RUNNING",
+        workflow_stage: "RUNNING",
+        owner_type: "ai",
+        collaboration_kind: "solo",
+        linked_human_count: 0,
+        linked_ai_count: 0,
+        risk_badges: [],
+        attention_reason: null,
+        manual_lane_override: null,
+        pending_decision: null,
+        resolved_decision: null,
+        is_weak_signal: true,
+      });
+    });
+  });
+
+  return weakTasks;
 }
 
 function laneLabelForTask(task) {
@@ -827,6 +940,9 @@ function linkedTaskSummary(task) {
 
 function taskContextCopy(task) {
   const parts = [];
+  if (task.is_weak_signal) {
+    parts.push(t().words.weakSignalHint);
+  }
   if (task.owner_type === "human") {
     parts.push(t().words.human);
   } else if (task.collaboration_kind === "shared") {
@@ -882,6 +998,9 @@ function renderTask(task, options = {}) {
 
   if (task.display_lane === "RUNNING") {
     node.classList.add("is-running-task");
+  }
+  if (task.is_weak_signal) {
+    node.classList.add("is-weak-signal-task");
   }
   if (task.task_key && task.task_key === currentSelectedTaskKey) {
     node.classList.add("is-selected-task");
@@ -950,7 +1069,7 @@ function renderTask(task, options = {}) {
     }
     selectTask(task);
   });
-  if (task.display_lane !== "DONE" && !hasActivePendingDecision) {
+  if (task.display_lane !== "DONE" && !hasActivePendingDecision && !task.is_weak_signal) {
     node.draggable = true;
     node.classList.add("is-draggable");
     actionButton.hidden = false;
@@ -1777,6 +1896,7 @@ function renderBoardStatus(snapshot, lanes) {
     const latestLiveHookAge = Date.now() - timestampValue(latestLiveHook);
     if (latestLiveHookAge > 20 * 60 * 1000) {
       const runtimeCount = activeRuntimeCount();
+      const processCount = activeProcessCount();
       detail.textContent =
         runtimeCount > 0
           ? isChinese()
@@ -1784,7 +1904,26 @@ function renderBoardStatus(snapshot, lanes) {
             : isJapanese()
               ? `進行中は空ですが、wrapper のアクティブセッションを ${runtimeCount} 件検出しました。live hook が追いついていません。`
               : `Running is empty, but ${runtimeCount} wrapper sessions are still active. Live hooks have not caught up yet.`
+          : processCount > 0
+            ? processGapMessage(processCount)
           : missingLiveSignalMessage(latestLiveHook);
+      return;
+    }
+  }
+
+  if (lanes.running.length === 0 && !latestLiveHook) {
+    const runtimeCount = activeRuntimeCount();
+    const processCount = activeProcessCount();
+    if (runtimeCount > 0) {
+      detail.textContent = isChinese()
+        ? `进行中为空，但检测到 ${runtimeCount} 个 wrapper 活跃会话；说明第一条 live hook 还没写进来。`
+        : isJapanese()
+          ? `進行中は空ですが、wrapper のアクティブセッションを ${runtimeCount} 件検出しました。最初の live hook がまだ書き込まれていません。`
+          : `Running is empty, but ${runtimeCount} wrapper sessions are active. The first live hook has not been written yet.`;
+      return;
+    }
+    if (processCount > 0) {
+      detail.textContent = processGapMessage(processCount);
       return;
     }
   }

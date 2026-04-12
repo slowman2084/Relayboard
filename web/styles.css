@@ -1158,6 +1158,14 @@ h1 {
   overflow: hidden;
 }
 
+.task-card.is-weak-signal-task {
+  background: color-mix(in srgb, white 84%, var(--lane-accent));
+}
+
+.task-card.is-weak-signal-task::after {
+  opacity: 0.42;
+}
+
 .task-card.is-running-task::after {
   content: "";
   position: absolute;

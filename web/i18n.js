@@ -147,6 +147,9 @@ export const copy = {
       human: "人工",
       ai: "AI",
       shared: "协作",
+      weakSignal: "弱信号",
+      weakSignalHint: "进程在跑，但还没命中 live hook",
+      weakSignalGroup: "弱信号运行中",
     },
     empty: {
       attention: "当前筛选下没有显式异常任务。",
@@ -305,6 +308,9 @@ export const copy = {
       human: "人",
       ai: "AI",
       shared: "協働",
+      weakSignal: "弱いシグナル",
+      weakSignalHint: "プロセスは動作中だが、まだ live hook に乗っていません",
+      weakSignalGroup: "弱いシグナルの進行中",
     },
     empty: {
       attention: "現在のフィルタでは明示的な異常はありません。",
@@ -463,6 +469,9 @@ export const copy = {
       human: "Human",
       ai: "AI",
       shared: "Shared",
+      weakSignal: "Weak signal",
+      weakSignalHint: "Process is active, but no live hook has landed yet",
+      weakSignalGroup: "Weak-signal running",
     },
     empty: {
       attention: "No explicit exception items match the current filter.",

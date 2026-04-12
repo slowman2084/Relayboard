@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from scripts import emit_event
+from scripts import hook_event_async
 from scripts import hook_event_bridge
 from scripts import print_shell_setup
 from scripts import run_with_event
@@ -234,6 +235,79 @@ class EmitterTests(unittest.TestCase):
         printed = "\n".join(call.args[0] for call in print_mock.call_args_list if call.args)
         self.assertIn('source "', printed)
         self.assertIn("agents-whiteboard.zsh", printed)
+
+    def test_hook_event_async_spawns_bridge_with_forwarded_payload(self) -> None:
+        spawned: dict[str, object] = {}
+
+        class FakeProcess:
+            def __init__(self) -> None:
+                self.stdin = mock.Mock()
+
+            def communicate(self, payload: str, timeout: float | None = None) -> tuple[str, str]:
+                spawned["payload"] = payload
+                spawned["timeout"] = timeout
+                return ("", "")
+
+        def fake_popen(command: list[str], **kwargs: object) -> FakeProcess:
+            spawned["command"] = command
+            spawned["kwargs"] = kwargs
+            return FakeProcess()
+
+        stdin = mock.Mock()
+        stdin.isatty.return_value = False
+        stdin.read.return_value = '{"hook_event_name":"PreToolUse"}'
+
+        with mock.patch.object(hook_event_async.subprocess, "Popen", side_effect=fake_popen):
+            with mock.patch.object(hook_event_async.sys, "stdin", stdin):
+                with mock.patch(
+                    "sys.argv",
+                    [
+                        "hook_event_async.py",
+                        "--tool",
+                        "codex-cli",
+                        "--event-name",
+                        "PreToolUse",
+                        "--project-path",
+                        "/tmp/demo",
+                    ],
+                ):
+                    exit_code = hook_event_async.main()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            spawned["command"],
+            [
+                hook_event_async.sys.executable,
+                str(hook_event_async.HOOK_BRIDGE_PATH),
+                "--tool",
+                "codex-cli",
+                "--project-path",
+                "/tmp/demo",
+                "--event-name",
+                "PreToolUse",
+            ],
+        )
+        self.assertEqual(spawned["payload"], '{"hook_event_name":"PreToolUse"}')
+        self.assertEqual(spawned["timeout"], 0.2)
+
+    def test_hook_event_async_tolerates_detached_bridge_timeout(self) -> None:
+        class FakeProcess:
+            def __init__(self) -> None:
+                self.stdin = mock.Mock()
+
+            def communicate(self, payload: str, timeout: float | None = None) -> tuple[str, str]:
+                raise hook_event_async.subprocess.TimeoutExpired("bridge", timeout)
+
+        stdin = mock.Mock()
+        stdin.isatty.return_value = False
+        stdin.read.return_value = "{}"
+
+        with mock.patch.object(hook_event_async.subprocess, "Popen", return_value=FakeProcess()):
+            with mock.patch.object(hook_event_async.sys, "stdin", stdin):
+                with mock.patch("sys.argv", ["hook_event_async.py", "--tool", "claude-code"]):
+                    exit_code = hook_event_async.main()
+
+        self.assertEqual(exit_code, 0)
 
     def test_hook_bridge_emits_prompt_submission_event(self) -> None:
         emitted_events: list[dict[str, str]] = []

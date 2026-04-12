@@ -46,11 +46,13 @@ Relayboard 用五条工作流泳道，把这些状态放到同一块板上：
 - 日常启动器：`scripts/bin/codexw`、`scripts/bin/claudew`、`scripts/bin/codebuddyw` 和 `scripts/bin/cursorw`
 - 第一批真正可用的 soft-block adapter：`scripts/bin/codex-decision`、`scripts/bin/claude-decision`、`scripts/bin/codebuddy-decision` 和 `scripts/bin/cursor-decision`
 - 原生 hook 桥接：`scripts/hook_event_bridge.py`
+- 异步原生 hook 转发层：`scripts/hook_event_async.py`，让现有用户级 hooks 可以无阻塞地把 payload 送进白板
 - 本地快照输出：`data/snapshot.json`
 - 实时 hook / 安装状态：`data/hook_status.json`
 - 可选的人类任务源：`工作日志.todo`
 - 不污染真实数据的原生 hook dry-run 验证
 - UI 中的主题和语言切换
+- 当本地 AI 进程仍在运行、但正式 live hook 卡片还没出现时，`进行中` 会补出弱信号运行卡片
 
 ## 快速开始
 
@@ -258,6 +260,18 @@ Relayboard 也会刻意把“观察”和未来的“控制”分开：
 - prompt hooks 不应该承担通用阻塞机制
 
 这部分的正式设计见 [DECISION_BROKER.md](DECISION_BROKER.md)。
+
+## 运行说明
+
+现在本地白板在浏览器请求 `snapshot.json` 和 `hook_status.json` 时，会按需自动刷新，并带一个很短的 TTL。这样可以避免一种很烦的情况：底层代理已经继续工作了，但 UI 还一直盯着旧文件。
+
+如果你看到 `进行中` 是空的，Relayboard 现在会明确区分三种状态：
+
+- 有新鲜 live hook，正式的运行卡片就会直接出现。
+- 没有新鲜 live hook，但存在 wrapper runtime，会明确提示“live hook 还没跟上”。
+- 没有新鲜 live hook，但还能看到本地 AI 相关进程，这时会显示“弱信号运行中”卡片，而不是假装什么都没发生。
+
+也就是说，`进行中` 仍然以 hook 为主，但当信号链部分失灵时，它不再彻底失明。
 
 更多说明见 [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md)。
 

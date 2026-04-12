@@ -10,12 +10,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 import subprocess
 from tempfile import NamedTemporaryFile
+import threading
+import time
 import os
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 PORT = 8421
+SNAPSHOT_REFRESH_TTL_SECONDS = 10
+HOOK_STATUS_REFRESH_TTL_SECONDS = 10
+_REFRESH_LOCK = threading.Lock()
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -87,6 +92,48 @@ def refresh_snapshot() -> int:
     return result.returncode
 
 
+def refresh_hook_status() -> int:
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "generate_hook_status.py")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode
+
+
+def file_age_seconds(path: Path) -> float | None:
+    if not path.exists():
+        return None
+    return max(0.0, time.time() - path.stat().st_mtime)
+
+
+def refresh_snapshot_if_stale(*, max_age_seconds: int = SNAPSHOT_REFRESH_TTL_SECONDS) -> bool:
+    snapshot_path = resolve_data_dir() / "snapshot.json"
+    age_seconds = file_age_seconds(snapshot_path)
+    if age_seconds is not None and age_seconds <= max_age_seconds:
+        return True
+
+    with _REFRESH_LOCK:
+        age_seconds = file_age_seconds(snapshot_path)
+        if age_seconds is not None and age_seconds <= max_age_seconds:
+            return True
+        return refresh_snapshot() == 0
+
+
+def refresh_hook_status_if_stale(*, max_age_seconds: int = HOOK_STATUS_REFRESH_TTL_SECONDS) -> bool:
+    hook_status_path = resolve_data_dir() / "hook_status.json"
+    age_seconds = file_age_seconds(hook_status_path)
+    if age_seconds is not None and age_seconds <= max_age_seconds:
+        return True
+
+    with _REFRESH_LOCK:
+        age_seconds = file_age_seconds(hook_status_path)
+        if age_seconds is not None and age_seconds <= max_age_seconds:
+            return True
+        return refresh_hook_status() == 0
+
+
 def save_decision_response(
     request_id: str,
     task_key: str,
@@ -128,6 +175,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802
+        clean = self.path.split("?", 1)[0]
+        if clean == "/data/snapshot.json":
+            refresh_snapshot_if_stale()
+        elif clean == "/data/hook_status.json":
+            refresh_hook_status_if_stale()
+        super().do_GET()
 
     def do_POST(self) -> None:  # noqa: N802
         clean = self.path.split("?", 1)[0]

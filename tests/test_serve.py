@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from scripts.serve import read_task_lane_overrides
+from scripts.serve import refresh_hook_status_if_stale
+from scripts.serve import refresh_snapshot_if_stale
 from scripts.serve import resolve_data_dir
 from scripts.serve import resolve_decision_responses_path
 from scripts.serve import resolve_task_lane_overrides_path
@@ -57,6 +59,35 @@ class ServeTests(unittest.TestCase):
         with mock.patch("scripts.serve.refresh_snapshot", return_value=0) as refresh:
             self.assertEqual(refresh(), 0)
             refresh.assert_called_once()
+
+    def test_refresh_snapshot_if_stale_skips_recent_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            snapshot_path = Path(temp_dir) / "snapshot.json"
+            snapshot_path.write_text("{}", encoding="utf-8")
+            with (
+                mock.patch.dict(os.environ, {"AGENTS_WHITEBOARD_DATA_DIR": temp_dir}, clear=False),
+                mock.patch("scripts.serve.refresh_snapshot", return_value=0) as refresh,
+            ):
+                self.assertTrue(refresh_snapshot_if_stale(max_age_seconds=60))
+                refresh.assert_not_called()
+
+    def test_refresh_snapshot_if_stale_regenerates_missing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                mock.patch.dict(os.environ, {"AGENTS_WHITEBOARD_DATA_DIR": temp_dir}, clear=False),
+                mock.patch("scripts.serve.refresh_snapshot", return_value=0) as refresh,
+            ):
+                self.assertTrue(refresh_snapshot_if_stale(max_age_seconds=60))
+                refresh.assert_called_once()
+
+    def test_refresh_hook_status_if_stale_regenerates_missing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                mock.patch.dict(os.environ, {"AGENTS_WHITEBOARD_DATA_DIR": temp_dir}, clear=False),
+                mock.patch("scripts.serve.refresh_hook_status", return_value=0) as refresh,
+            ):
+                self.assertTrue(refresh_hook_status_if_stale(max_age_seconds=60))
+                refresh.assert_called_once()
 
     def test_default_paths_follow_agents_whiteboard_data_dir(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -46,11 +46,13 @@ It can also pull in a local human todo file and show those items beside AI work,
 - Daily launchers via `scripts/bin/codexw`, `scripts/bin/claudew`, `scripts/bin/codebuddyw`, and `scripts/bin/cursorw`
 - First real soft-block adapters via `scripts/bin/codex-decision`, `scripts/bin/claude-decision`, `scripts/bin/codebuddy-decision`, and `scripts/bin/cursor-decision`
 - Native-hook bridge via `scripts/hook_event_bridge.py`
+- Async native-hook shim via `scripts/hook_event_async.py`, so existing user-scope hook installs can forward payloads without blocking the IDE
 - Local snapshots in `data/snapshot.json`
 - Live hook/install status in `data/hook_status.json`
 - Optional human task ingestion from `工作日志.todo`
 - Dry-run native hook verification without touching your real board data
 - Theme and language switching in the UI
+- Weak-signal running cards when local AI processes are active but no live hook card has landed yet
 
 ## Fast Start
 
@@ -258,6 +260,18 @@ Relayboard also keeps a hard boundary between observation and future control:
 - prompt hooks should not be used as a universal blocking mechanism
 
 Read the proposed human-in-the-loop design in [DECISION_BROKER.md](DECISION_BROKER.md).
+
+## Notes On Running
+
+The local board now refreshes `snapshot.json` and `hook_status.json` on demand when the browser requests them, with a short TTL. This avoids a common failure mode where the UI keeps showing a stale file even though the underlying agents are still moving.
+
+If `Running` is empty, Relayboard now distinguishes between three cases:
+
+- Fresh live hook events exist, so the real running cards should appear.
+- No fresh live hook exists, but wrapper runtime state exists, so the board explains that live hooks have not caught up yet.
+- No fresh live hook exists, but local AI-related processes are still visible, so the board shows weak-signal running cards instead of pretending nothing is happening.
+
+That means `Running` stays hook-first, but it no longer goes blind when the signal chain is partially broken.
 
 Read more in [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md).
 
