@@ -21,6 +21,8 @@ PORT = 8421
 SNAPSHOT_REFRESH_TTL_SECONDS = 10
 HOOK_STATUS_REFRESH_TTL_SECONDS = 10
 _REFRESH_LOCK = threading.Lock()
+RUNTIME_ROOT = Path.home() / ".relayboard-runtime"
+RUNTIME_DATA_DIR = RUNTIME_ROOT / "data"
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -29,7 +31,18 @@ from scripts.decision_store import append_decision_response
 
 
 def resolve_data_dir() -> Path:
-    return Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
+    configured = os.environ.get("AGENTS_WHITEBOARD_DATA_DIR")
+    if configured:
+        return Path(configured)
+    if RUNTIME_DATA_DIR.exists():
+        return RUNTIME_DATA_DIR
+    return ROOT / "data"
+
+
+def refresh_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["AGENTS_WHITEBOARD_DATA_DIR"] = str(resolve_data_dir())
+    return env
 
 
 def resolve_task_lane_overrides_path() -> Path:
@@ -88,6 +101,7 @@ def refresh_snapshot() -> int:
         check=False,
         capture_output=True,
         text=True,
+        env=refresh_env(),
     )
     return result.returncode
 
@@ -98,6 +112,7 @@ def refresh_hook_status() -> int:
         check=False,
         capture_output=True,
         text=True,
+        env=refresh_env(),
     )
     return result.returncode
 
