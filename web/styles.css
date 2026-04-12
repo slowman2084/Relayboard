@@ -985,6 +985,29 @@ h1 {
   align-content: start;
 }
 
+.lane-subsection {
+  display: grid;
+  gap: 6px;
+}
+
+.lane-subsection + .lane-subsection {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--lane-accent) 28%, white);
+}
+
+.lane-subsection-title {
+  padding: 0 4px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--color-text-secondary) 88%, var(--lane-accent));
+}
+
+.lane-subsection-body {
+  display: grid;
+  gap: 8px;
+}
+
 .project-group {
   display: grid;
   gap: 6px;

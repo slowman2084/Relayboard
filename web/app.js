@@ -1654,6 +1654,116 @@ function createEmptyState(id, message) {
   return empty;
 }
 
+function runningSectionTitle(type) {
+  if (type === "weak") {
+    return t().words.weakSignal;
+  }
+  return t().words.liveHook;
+}
+
+function appendLaneSection(lane, titleText, tasks) {
+  const section = document.createElement("section");
+  section.className = "lane-subsection";
+
+  const title = document.createElement("div");
+  title.className = "lane-subsection-title mono";
+  title.textContent = `${titleText} · ${tasks.length}`;
+
+  const body = document.createElement("div");
+  body.className = "lane-subsection-body";
+
+  groupTasksByProject(tasks).forEach((group) => {
+    const sectionNode = projectGroupTemplate.content.firstElementChild.cloneNode(true);
+    sectionNode.open = true;
+    if (group.projectPath === currentSelectedProject) {
+      sectionNode.classList.add("is-selected-project");
+    }
+
+    sectionNode.querySelector(".project-group-title").textContent = group.projectLabel;
+    sectionNode.querySelector(".project-group-title").title = group.projectPath;
+    sectionNode.querySelector(".project-group-meta").textContent = projectMetaText(group);
+    const pathNode = sectionNode.querySelector(".project-group-path");
+    pathNode.textContent = compactProjectPath(group.projectPath);
+    pathNode.title = group.projectPath;
+
+    const summary = sectionNode.querySelector(".project-group-summary");
+    if (group.tasks.length > 1) {
+      summary.appendChild(
+        makeBadge(
+          isChinese()
+            ? `${group.tasks.length} 项`
+            : isJapanese()
+              ? `${group.tasks.length} 件`
+              : `${group.tasks.length} ${group.tasks.length === 1 ? t().words.task : t().words.tasks}`,
+          "active",
+        ),
+      );
+    }
+    const humanCount = group.tasks.filter((task) => task.owner_type === "human").length;
+    const aiCount = group.tasks.filter((task) => task.owner_type !== "human").length;
+    if (humanCount > 0) {
+      summary.appendChild(
+        makeBadge(
+          isChinese()
+            ? `${humanCount} 人工`
+            : isJapanese()
+              ? `人 ${humanCount}`
+              : `${humanCount} Human`,
+          "reason",
+        ),
+      );
+    }
+    if (aiCount > 0 && humanCount > 0) {
+      summary.appendChild(
+        makeBadge(
+          isChinese()
+            ? `${aiCount} AI`
+            : isJapanese()
+              ? `AI ${aiCount}`
+              : `${aiCount} AI`,
+          "active",
+        ),
+      );
+    }
+    summary.hidden = summary.children.length === 0;
+
+    const stack = sectionNode.querySelector(".project-group-stack");
+    const [primaryTask, ...historyTasks] = group.tasks;
+    if (primaryTask) {
+      stack.appendChild(renderTask(primaryTask));
+    }
+
+    const history = sectionNode.querySelector(".project-group-history");
+    if (historyTasks.length > 0) {
+      history.hidden = false;
+      history.open = isExpanded("in-progress", group);
+      const historyLabel = sectionNode.querySelector(".project-group-history-label");
+      const historyStack = sectionNode.querySelector(".project-group-history-stack");
+      historyTasks.forEach((task) => historyStack.appendChild(renderTask(task, { history: true })));
+      const syncHistoryLabel = () => {
+        historyLabel.textContent = historyToggleLabel(historyTasks.length, history.open);
+      };
+      syncHistoryLabel();
+      history.addEventListener("toggle", () => {
+        rememberExpansion("in-progress", group.projectPath, history.open);
+        syncHistoryLabel();
+      });
+    } else {
+      history.remove();
+    }
+
+    sectionNode.querySelector(".project-group-header").addEventListener("click", (event) => {
+      event.preventDefault();
+      selectProject(group.projectPath);
+    });
+    body.appendChild(sectionNode);
+  });
+
+  section.appendChild(title);
+  section.appendChild(body);
+  lane.appendChild(section);
+}
+
 function renderLane(id, tasks, emptyMessage) {
   const lane = document.getElementById(id);
   lane.innerHTML = "";
@@ -1661,6 +1771,16 @@ function renderLane(id, tasks, emptyMessage) {
   if (!tasks.length) {
     lane.appendChild(createEmptyState(id, emptyMessage));
     return;
+  }
+
+  if (id === "in-progress") {
+    const liveTasks = tasks.filter((task) => !task.is_weak_signal);
+    const weakTasks = tasks.filter((task) => task.is_weak_signal);
+    if (liveTasks.length && weakTasks.length) {
+      appendLaneSection(lane, runningSectionTitle("live"), liveTasks);
+      appendLaneSection(lane, runningSectionTitle("weak"), weakTasks);
+      return;
+    }
   }
 
   const groups = groupTasksByProject(tasks);
