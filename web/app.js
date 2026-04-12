@@ -6,12 +6,26 @@ const taskTemplate = document.getElementById("task-card-template");
 const integrationTemplate = document.getElementById("integration-card-template");
 const integrationPanel = document.getElementById("integration-panel");
 const integrationToggleHint = document.getElementById("integration-toggle-hint");
+const flowboard = document.getElementById("flowboard");
+const attentionSidebar = document.getElementById("attention-sidebar");
+const attentionToggle = document.getElementById("attention-toggle");
+const attentionToggleLabel = document.getElementById("attention-toggle-label");
+const attentionToggleCount = document.getElementById("attention-toggle-count");
+const attentionToggleHint = document.getElementById("attention-toggle-hint");
+const attentionPanel = document.getElementById("attention-panel");
 const toolFilter = document.getElementById("tool-filter");
 const projectFilter = document.getElementById("project-filter");
 const riskOnlyToggle = document.getElementById("risk-only");
 const refreshButton = document.getElementById("refresh-button");
 const expandAttentionButton = document.getElementById("expand-attention-button");
 const collapseDoneButton = document.getElementById("collapse-done-button");
+const detailPanel = document.getElementById("detail-panel");
+const detailTitle = document.getElementById("detail-title");
+const detailMeta = document.getElementById("detail-meta");
+const detailSummary = document.getElementById("detail-summary");
+const detailActivity = document.getElementById("detail-activity");
+const detailClearButton = document.getElementById("detail-clear");
+const signalGrid = document.getElementById("signal-grid");
 const themeButtons = Array.from(document.querySelectorAll("[data-theme]"));
 const langButtons = Array.from(document.querySelectorAll("[data-lang]"));
 
@@ -19,7 +33,9 @@ const EXPANSION_STATE_KEY = "agents-whiteboard:expansion-state";
 const THEME_KEY = "agents-whiteboard:theme";
 const LANG_KEY = "agents-whiteboard:lang";
 const INTEGRATION_PANEL_KEY = "agents-whiteboard:integration-panel-open";
+const ATTENTION_SIDEBAR_KEY = "agents-whiteboard:attention-sidebar-open";
 const TASK_LANE_OVERRIDE_ENDPOINT = "/api/task-lane-overrides";
+const DECISION_RESPONSE_ENDPOINT = "/api/decision-responses";
 const DONE_LANE_ID = "recently-done";
 
 let currentSnapshot = null;
@@ -31,6 +47,9 @@ let currentToolFilter = "all";
 let currentProjectFilter = "all";
 let currentRiskOnly = false;
 let draggedTaskKey = null;
+let attentionSidebarOpen = window.localStorage.getItem(ATTENTION_SIDEBAR_KEY) === "1";
+let currentSelectedProject = null;
+let currentSelectedTaskKey = null;
 
 const attentionReasonPriority = {
   blocked: 0,
@@ -162,10 +181,74 @@ function formatRelativeAge(ageText, timestamp) {
   return formatRelativeFromDelta(value * 7 * 24 * 60 * 60 * 1000);
 }
 
+function newestLiveHookTimestamp() {
+  const tools = Array.isArray(currentHookStatus?.tools) ? currentHookStatus.tools : [];
+  const values = tools
+    .map((tool) => tool?.latest_event?.timestamp || "")
+    .map((value) => timestampValue(value))
+    .filter((value) => value > 0);
+  if (!values.length) {
+    return "";
+  }
+  const newest = Math.max(...values);
+  return new Date(newest).toISOString();
+}
+
+function missingLiveSignalMessage(latestTimestamp) {
+  const relative = latestTimestamp ? formatRelativeAge("", latestTimestamp) : t().words.unknown;
+  const absolute = latestTimestamp ? formatAbsoluteTime(latestTimestamp) : t().words.unknown;
+  if (isChinese()) {
+    return `进行中为空，因为最近没有新的实时 hook 信号；最后一次 live hook 是 ${absolute}（${relative}）。`;
+  }
+  if (isJapanese()) {
+    return `進行中が空なのは、新しい live hook シグナルがないためです。最後の live hook は ${absolute}（${relative}）です。`;
+  }
+  return `Running is empty because no recent live hook signal was received. The last live hook was ${absolute} (${relative}).`;
+}
+
+function activeRuntimeCount() {
+  const tools = Array.isArray(currentHookStatus?.tools) ? currentHookStatus.tools : [];
+  return tools.reduce((sum, tool) => sum + Number(tool?.active_runtime_count || 0), 0);
+}
+
+function liveSignalState(toolStatus) {
+  const timestamp = toolStatus?.latest_event?.timestamp || "";
+  const value = timestampValue(timestamp);
+  if (!value) {
+    return "missing";
+  }
+  return Date.now() - value > 20 * 60 * 1000 ? "stale" : "healthy";
+}
+
+function liveSignalStatusLabel(state) {
+  if (state === "healthy") {
+    return t().signal.healthy;
+  }
+  if (state === "stale") {
+    return t().signal.stale;
+  }
+  return t().signal.missing;
+}
+
 function optionLabel(value) {
   const parts = value.split("/");
   return parts[parts.length - 1] || value;
 }
+
+const GENERIC_PROGRESS_STATES = new Set([
+  "session ended.",
+  "session ended",
+  "session completed.",
+  "session completed",
+  "completed.",
+  "completed",
+  "done.",
+  "done",
+  "stopped.",
+  "stopped",
+  "stop completed.",
+  "stop completed",
+]);
 
 function compactProjectPath(value) {
   const segments = String(value || "")
@@ -194,6 +277,21 @@ function makeBadge(label, tone = label) {
   return span;
 }
 
+function buildBadgeSpecs(task) {
+  if (task.display_lane !== "ATTENTION") {
+    return [];
+  }
+
+  const specs = [];
+  if (task.attention_reason) {
+    specs.push({ label: translateBadgeLabel(task.attention_reason), tone: "reason" });
+  }
+  task.risk_badges.forEach((badge) => {
+    specs.push({ label: translateBadgeLabel(badge), tone: badge });
+  });
+  return specs;
+}
+
 function makeMetaRow(label, value, options = {}) {
   const row = document.createElement("div");
   row.className = "integration-row";
@@ -220,6 +318,10 @@ function allTasks(snapshot) {
     ...snapshot.tasks.in_progress,
     ...snapshot.tasks.recently_done,
   ];
+}
+
+function visibleTaskPool(snapshot) {
+  return pruneLowSignalTasks(allTasks(snapshot).map(applyLaneOverrideToTask));
 }
 
 function cloneTask(task) {
@@ -278,6 +380,65 @@ function sortAttentionReasons(reasons) {
 
 function normalizeText(value) {
   return String(value || "").trim().toLowerCase();
+}
+
+function isLowSignalTask(task) {
+  const title = normalizeText(task.task_title).replace(/\s+/g, " ");
+  if (!title) {
+    return true;
+  }
+  if (/^\d+$/.test(title)) {
+    return true;
+  }
+
+  const genericPrefixes = [
+    "you are a helpful assistant",
+    "you are chatgpt",
+    "you are codex",
+    "you will be presented with a user prompt",
+  ];
+  return genericPrefixes.some((prefix) => title.startsWith(prefix));
+}
+
+function pruneLowSignalTasks(tasks) {
+  const tasksByProject = new Map();
+  tasks.forEach((task) => {
+    const key = task.project_path || "";
+    if (!tasksByProject.has(key)) {
+      tasksByProject.set(key, []);
+    }
+    tasksByProject.get(key).push(task);
+  });
+
+  const keptTasks = [];
+  tasksByProject.forEach((projectTasks) => {
+    const meaningfulTasks = projectTasks.filter((task) => !isLowSignalTask(task));
+    if (meaningfulTasks.length === 0) {
+      const newestTask = [...projectTasks].sort(
+        (left, right) => timestampValue(right.timestamp) - timestampValue(left.timestamp),
+      )[0];
+      if (newestTask) {
+        keptTasks.push(newestTask);
+      }
+      return;
+    }
+
+    projectTasks.forEach((task) => {
+      if (!isLowSignalTask(task)) {
+        keptTasks.push(task);
+        return;
+      }
+
+      const hasNewerMeaningfulTask = meaningfulTasks.some(
+        (otherTask) => timestampValue(otherTask.timestamp) >= timestampValue(task.timestamp),
+      );
+      if (!hasNewerMeaningfulTask) {
+        keptTasks.push(task);
+      }
+    });
+  });
+
+  return keptTasks;
 }
 
 function looksLikeVerifyTask(task) {
@@ -357,7 +518,7 @@ function classifyInProgressTasks(tasks) {
 }
 
 function splitBoard(snapshot) {
-  const taskPool = allTasks(snapshot).map(applyLaneOverrideToTask);
+  const taskPool = visibleTaskPool(snapshot);
   if (snapshot.workflow_lanes) {
     return {
       attention: filterTasks(taskPool.filter((task) => task.display_lane === "ATTENTION")),
@@ -380,6 +541,46 @@ function splitBoard(snapshot) {
     verify: inProgressBuckets.verify,
     done: filteredDone,
   };
+}
+
+function laneLabelForTask(task) {
+  if (task.display_lane === "ATTENTION") {
+    return t().labels.attention;
+  }
+  if (task.display_lane === "RUNNING") {
+    return t().labels.running;
+  }
+  if (task.display_lane === "VERIFY") {
+    return t().labels.verify;
+  }
+  if (task.display_lane === "DONE") {
+    return t().labels.done;
+  }
+  return t().labels.ready;
+}
+
+function selectTask(task) {
+  currentSelectedProject = task.project_path || null;
+  currentSelectedTaskKey = task.task_key || null;
+  if (currentSnapshot) {
+    renderSnapshot(currentSnapshot);
+  }
+}
+
+function selectProject(projectPath) {
+  currentSelectedProject = projectPath || null;
+  currentSelectedTaskKey = null;
+  if (currentSnapshot) {
+    renderSnapshot(currentSnapshot);
+  }
+}
+
+function clearSelection() {
+  currentSelectedProject = null;
+  currentSelectedTaskKey = null;
+  if (currentSnapshot) {
+    renderSnapshot(currentSnapshot);
+  }
 }
 
 function groupTasksByProject(tasks) {
@@ -419,13 +620,7 @@ function projectMetaText(group) {
 }
 
 function defaultExpandedForLane(laneId, group) {
-  if (laneId === "needs-attention") {
-    return true;
-  }
-  if (laneId === "recently-done") {
-    return false;
-  }
-  return group.summary.attention > 0 || group.tasks.length <= 2;
+  return laneId === "needs-attention" && group.summary.attention > 0;
 }
 
 function readExpansionState() {
@@ -558,22 +753,8 @@ function compactProgressText(task) {
     return "";
   }
 
-  const normalized = normalizeText(text).replace(/\s+/g, " ");
-  const genericStates = new Set([
-    "session ended.",
-    "session ended",
-    "session completed.",
-    "session completed",
-    "completed.",
-    "completed",
-    "done.",
-    "done",
-    "stopped.",
-    "stopped",
-    "stop completed.",
-    "stop completed",
-  ]);
-  if (genericStates.has(normalized)) {
+  let normalized = normalizeText(text).replace(/\s+/g, " ");
+  if (GENERIC_PROGRESS_STATES.has(normalized)) {
     return "";
   }
 
@@ -581,47 +762,161 @@ function compactProgressText(task) {
     return "";
   }
 
-  return text;
+  let compact = text
+    .replace(/^Prompt submitted:\s*/i, "")
+    .replace(/^Running\s+/i, "")
+    .replace(/^Completed\s+/i, "")
+    .replace(/\.\s*$/, "")
+    .trim();
+
+  normalized = normalizeText(compact).replace(/\s+/g, " ");
+  if (!normalized || normalized === normalizeText(task.task_title)) {
+    return "";
+  }
+
+  return compact;
 }
 
-function renderTask(task) {
+function displayProjectLabel(task) {
+  return optionLabel(task.project_path || "");
+}
+
+function displayToolLabel(task) {
+  const normalized = normalizeText(task.tool);
+  if (normalized === "human") {
+    return t().words.human;
+  }
+  if (normalized === "codex-cli") {
+    return "Codex";
+  }
+  if (normalized === "claude-code") {
+    return "Claude";
+  }
+  if (normalized === "codebuddy" || normalized === "codebuddy-cli" || normalized === "codebuddy-ide") {
+    return "CodeBuddy";
+  }
+  if (normalized === "cursor") {
+    return "Cursor";
+  }
+  return task.tool || "";
+}
+
+function linkedTaskSummary(task) {
+  const humanCount = Number(task.linked_human_count || 0);
+  const aiCount = Number(task.linked_ai_count || 0);
+  if (humanCount > 0) {
+    if (isChinese()) {
+      return `关联 ${humanCount} 个人工任务`;
+    }
+    if (isJapanese()) {
+      return `人のタスク ${humanCount} 件と関連`;
+    }
+    return `Linked ${humanCount} human task${humanCount === 1 ? "" : "s"}`;
+  }
+  if (aiCount > 0) {
+    if (isChinese()) {
+      return `关联 ${aiCount} 个 AI 任务`;
+    }
+    if (isJapanese()) {
+      return `AI タスク ${aiCount} 件と関連`;
+    }
+    return `Linked ${aiCount} AI task${aiCount === 1 ? "" : "s"}`;
+  }
+  return "";
+}
+
+function taskContextCopy(task) {
+  const parts = [];
+  if (task.owner_type === "human") {
+    parts.push(t().words.human);
+  } else if (task.collaboration_kind === "shared") {
+    parts.push(t().words.shared);
+  }
+
+  const linkedSummary = linkedTaskSummary(task);
+  if (linkedSummary) {
+    parts.push(linkedSummary);
+  }
+  return parts.join(isJapanese() ? " ・ " : " · ");
+}
+
+function displayTaskHeadline(task) {
+  const taskTitle = String(task.task_title || "").trim();
+  if (isLowSignalTask(task)) {
+    return t().words.recentSession;
+  }
+  if (!taskTitle) {
+    return t().words.recentSession;
+  }
+  return taskTitle;
+}
+
+function taskTitleTooltip(task, toolLabel, projectLabel) {
+  const lines = [];
+  if (projectLabel) {
+    lines.push(projectLabel);
+  }
+  const taskTitle = String(task.task_title || "").trim();
+  if (taskTitle) {
+    lines.push(taskTitle);
+  }
+  if (toolLabel) {
+    lines.push(toolLabel);
+  }
+  lines.push(formatAbsoluteTime(task.timestamp));
+  return lines.filter(Boolean).join("\n");
+}
+
+function renderTask(task, options = {}) {
+  const isHistoryTask = options.history === true;
+  const hasActivePendingDecision = !isHistoryTask && task.display_lane === "VERIFY" && !!task.pending_decision;
   const node = taskTemplate.content.firstElementChild.cloneNode(true);
   const badges = node.querySelector(".badges");
   const actionButton = node.querySelector(".task-action");
+  const decisionSection = node.querySelector(".task-decision");
+  const decisionQuestion = node.querySelector(".task-decision-question");
+  const decisionOptions = node.querySelector(".task-decision-options");
+  if (isHistoryTask) {
+    node.classList.add("is-history-task");
+  }
 
   if (task.display_lane === "RUNNING") {
     node.classList.add("is-running-task");
   }
-
-  if (task.done_reason === "manual") {
-    badges.appendChild(makeBadge(t().words.manualEnded, "done"));
-  } else if (task.done_reason === "inactive") {
-    badges.appendChild(makeBadge(t().words.quietEnded, "done"));
-  } else {
-    task.risk_badges.forEach((badge) => {
-      badges.appendChild(makeBadge(translateBadgeLabel(badge), badge));
-    });
+  if (task.task_key && task.task_key === currentSelectedTaskKey) {
+    node.classList.add("is-selected-task");
   }
 
-  if (
-    task.risk_badges.length === 0 &&
-    !task.done_reason &&
-    task.freshness === "aging"
-  ) {
-    badges.appendChild(makeBadge(translateBadgeLabel("aging"), "aging"));
-  }
+  const badgeSpecs = buildBadgeSpecs(task).slice(0, isHistoryTask ? 1 : 2);
+  badgeSpecs.forEach((badge) => {
+    badges.appendChild(makeBadge(badge.label, badge.tone));
+  });
+  badges.hidden = badgeSpecs.length === 0;
 
-  if (task.attention_reason) {
-    badges.appendChild(makeBadge(translateBadgeLabel(task.attention_reason), "reason"));
-  }
-
-  node.querySelector(".age").textContent = formatRelativeAge(task.last_update_age, task.timestamp);
+  const age = node.querySelector(".age");
+  const toolLabel = displayToolLabel(task);
+  const ageLabel = formatRelativeAge(task.last_update_age, task.timestamp);
+  age.textContent = ageLabel;
+  age.title = `${toolLabel}\n${formatAbsoluteTime(task.timestamp)}`.trim();
+  const project = node.querySelector(".task-project");
+  const projectLabel = displayProjectLabel(task);
+  project.textContent = projectLabel;
+  project.title = task.project_path || projectLabel;
   const title = node.querySelector(".task-title");
-  title.textContent = task.task_title;
-  title.title = task.task_title;
+  const headline = displayTaskHeadline(task);
+  title.textContent = headline;
+  title.title = taskTitleTooltip(task, toolLabel, projectLabel);
+  const context = node.querySelector(".task-context");
+  const contextText = taskContextCopy(task);
+  context.textContent = contextText;
+  context.title = contextText;
+  context.hidden = !contextText;
   const progress = node.querySelector(".task-progress");
-  const progressText = compactProgressText(task);
-  if (progressText) {
+  const progressText = taskStatusCopy(task);
+  if (isHistoryTask) {
+    node.classList.add("is-brief");
+    progress.hidden = true;
+  } else if (progressText) {
     node.classList.add("has-progress");
     progress.textContent = progressText;
     progress.title = progressText;
@@ -630,14 +925,32 @@ function renderTask(task) {
     node.classList.add("is-brief");
     progress.hidden = true;
   }
-  node.querySelector(".tool").textContent = task.tool;
-  const timestamp = node.querySelector(".timestamp");
-  timestamp.textContent = formatAbsoluteTime(task.timestamp);
-  timestamp.title = task.timestamp || "";
+  if (hasActivePendingDecision) {
+    node.classList.remove("is-brief");
+    node.classList.add("has-progress");
+    progress.textContent = t().words.waitingChoice;
+    progress.title = t().words.waitingChoice;
+    progress.hidden = false;
+    decisionSection.hidden = false;
+    decisionQuestion.textContent = task.pending_decision.question || "";
+    decisionQuestion.title = task.pending_decision.question || "";
+    renderDecisionOptions(task, decisionOptions);
+  } else {
+    decisionSection.hidden = true;
+  }
+  const meta = node.querySelector(".task-meta");
+  meta.hidden = true;
 
   node.dataset.taskKey = task.task_key;
   node.dataset.displayLane = task.display_lane;
-  if (task.display_lane !== "DONE") {
+  node.tabIndex = 0;
+  node.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLElement && event.target.closest("button")) {
+      return;
+    }
+    selectTask(task);
+  });
+  if (task.display_lane !== "DONE" && !hasActivePendingDecision) {
     node.draggable = true;
     node.classList.add("is-draggable");
     actionButton.hidden = false;
@@ -663,6 +976,8 @@ function renderTask(task) {
         element.classList.remove("is-dragover");
       });
     });
+  } else if (hasActivePendingDecision) {
+    actionButton.hidden = true;
   } else if (task.manual_lane_override === "DONE") {
     actionButton.hidden = false;
     actionButton.textContent = t().labels.resumeTask;
@@ -677,6 +992,205 @@ function renderTask(task) {
   }
 
   return node;
+}
+
+function renderDetailPanel(snapshot) {
+  const taskPool = visibleTaskPool(snapshot);
+  const grouped = groupTasksByProject(taskPool);
+  const selectedTask = taskPool.find((task) => task.task_key === currentSelectedTaskKey) || null;
+  const selectedProject = selectedTask?.project_path || currentSelectedProject;
+  const group = grouped.find((item) => item.projectPath === selectedProject) || null;
+
+  detailSummary.innerHTML = "";
+  detailActivity.innerHTML = "";
+
+  if (!group) {
+    currentSelectedProject = null;
+    currentSelectedTaskKey = null;
+    detailPanel.dataset.empty = "true";
+    detailTitle.textContent = t().detail.emptyTitle;
+    detailMeta.textContent = t().detail.emptyBody;
+    detailClearButton.hidden = true;
+    return;
+  }
+
+  detailPanel.dataset.empty = "false";
+  detailTitle.textContent = group.projectLabel;
+  const humanCount = group.tasks.filter((task) => task.owner_type === "human").length;
+  const aiCount = group.tasks.filter((task) => task.owner_type !== "human").length;
+  const activeCount = group.tasks.filter((task) => task.display_lane !== "DONE").length;
+  const parts = [];
+  if (isChinese()) {
+    parts.push(`${activeCount} 个活跃任务`);
+    if (humanCount > 0) {
+      parts.push(`${humanCount} 个人工任务`);
+    }
+    if (aiCount > 0) {
+      parts.push(`${aiCount} 个 AI 任务`);
+    }
+  } else if (isJapanese()) {
+    parts.push(`${activeCount} 件のアクティブ`);
+    if (humanCount > 0) {
+      parts.push(`人 ${humanCount} 件`);
+    }
+    if (aiCount > 0) {
+      parts.push(`AI ${aiCount} 件`);
+    }
+  } else {
+    parts.push(`${activeCount} active`);
+    if (humanCount > 0) {
+      parts.push(`${humanCount} human`);
+    }
+    if (aiCount > 0) {
+      parts.push(`${aiCount} AI`);
+    }
+  }
+  detailMeta.textContent = parts.join(isJapanese() ? " ・ " : " · ");
+  detailClearButton.hidden = false;
+
+  const summaryBadges = [];
+  if (humanCount > 0) {
+    summaryBadges.push(makeBadge(`${t().words.human} ${humanCount}`, "reason"));
+  }
+  if (aiCount > 0) {
+    summaryBadges.push(makeBadge(`${t().words.ai} ${aiCount}`, "active"));
+  }
+  const sharedCount = group.tasks.filter((task) => task.collaboration_kind === "shared").length;
+  if (sharedCount > 0) {
+    summaryBadges.push(makeBadge(`${t().words.shared} ${sharedCount}`, "done"));
+  }
+  summaryBadges.forEach((badge) => detailSummary.appendChild(badge));
+
+  group.tasks.forEach((task) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "detail-activity-item";
+    if (task.task_key === currentSelectedTaskKey) {
+      item.classList.add("is-selected");
+    }
+    item.addEventListener("click", () => {
+      selectTask(task);
+    });
+
+    const top = document.createElement("div");
+    top.className = "detail-activity-top";
+    const title = document.createElement("strong");
+    title.className = "detail-activity-title";
+    title.textContent = displayTaskHeadline(task);
+    title.title = task.task_title || "";
+    const age = document.createElement("span");
+    age.className = "detail-activity-age mono";
+    age.textContent = formatRelativeAge(task.last_update_age, task.timestamp);
+    age.title = formatAbsoluteTime(task.timestamp);
+    top.appendChild(title);
+    top.appendChild(age);
+
+    const meta = document.createElement("div");
+    meta.className = "detail-activity-meta";
+    meta.textContent = [
+      laneLabelForTask(task),
+      displayToolLabel(task),
+      taskContextCopy(task),
+    ]
+      .filter(Boolean)
+      .join(isJapanese() ? " ・ " : " · ");
+
+    const progress = document.createElement("p");
+    progress.className = "detail-activity-progress";
+    progress.textContent = compactProgressText(task) || t().words.noProgress;
+    progress.title = progress.textContent;
+
+    item.appendChild(top);
+    item.appendChild(meta);
+    item.appendChild(progress);
+    detailActivity.appendChild(item);
+  });
+}
+
+function renderDecisionOptions(task, container) {
+  container.innerHTML = "";
+  const options = Array.isArray(task.pending_decision?.options) ? task.pending_decision.options : [];
+  options.slice(0, 5).forEach((option) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "task-decision-option";
+    if (option.recommended) {
+      button.classList.add("is-recommended");
+    }
+    button.textContent = option.recommended
+      ? `${option.title} · ${t().labels.recommended}`
+      : option.title;
+    button.title = [option.summary, option.impact].filter(Boolean).join("\n") || option.title;
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const buttons = Array.from(container.querySelectorAll("button"));
+      buttons.forEach((item) => {
+        item.disabled = true;
+      });
+      try {
+        await saveDecisionResponse(task, option);
+      } catch (error) {
+        console.error(error);
+        buttons.forEach((item) => {
+          item.disabled = false;
+        });
+      }
+    });
+    container.appendChild(button);
+  });
+}
+
+function taskStatusCopy(task) {
+  if (task.pending_decision && task.display_lane === "VERIFY") {
+    return t().words.waitingChoice;
+  }
+  if (task.resolved_decision && task.display_lane === "READY") {
+    return t().words.choiceSelected;
+  }
+  const progress = compactProgressText(task);
+  const laneLabel =
+    task.display_lane === "RUNNING"
+      ? t().labels.running
+      : task.display_lane === "READY"
+        ? t().labels.ready
+        : task.display_lane === "VERIFY"
+          ? t().labels.verify
+          : "";
+
+  if (task.display_lane === "RUNNING") {
+    if (!progress) {
+      return laneLabel;
+    }
+    return isChinese()
+      ? `${laneLabel} · ${progress}`
+      : isJapanese()
+        ? `${laneLabel} ・ ${progress}`
+        : `${laneLabel} · ${progress}`;
+  }
+
+  if (task.display_lane === "READY") {
+    if (!progress) {
+      return laneLabel;
+    }
+    return isChinese()
+      ? `${laneLabel} · ${progress}`
+      : isJapanese()
+        ? `${laneLabel} ・ ${progress}`
+        : `${laneLabel} · ${progress}`;
+  }
+
+  if (task.display_lane === "VERIFY") {
+    if (!progress) {
+      return laneLabel;
+    }
+    return isChinese()
+      ? `${laneLabel} · ${progress}`
+      : isJapanese()
+        ? `${laneLabel} ・ ${progress}`
+        : `${laneLabel} · ${progress}`;
+  }
+
+  return progress;
 }
 
 function integrationInstallationLabel(status) {
@@ -754,6 +1268,88 @@ function integrationSmokeText(smoke) {
   return `${prefix} · ${formatAbsoluteTime(smoke.timestamp)}`;
 }
 
+function renderLiveSignalDiagnostics() {
+  signalGrid.innerHTML = "";
+  const tools = Array.isArray(currentHookStatus?.tools) ? currentHookStatus.tools : [];
+  const processScanStatus = currentHookStatus?.summary?.process_scan_status || "ok";
+  if (!tools.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-card";
+    empty.textContent = t().signal.noData;
+    signalGrid.appendChild(empty);
+    return;
+  }
+
+  if (processScanStatus !== "ok") {
+    const note = document.createElement("div");
+    note.className = "signal-strip-note";
+    note.textContent = t().signal.scanUnavailable;
+    signalGrid.appendChild(note);
+  }
+
+  tools.forEach((toolStatus) => {
+    const state = liveSignalState(toolStatus);
+    const card = document.createElement("article");
+    card.className = `signal-card is-${state}`;
+
+    const top = document.createElement("div");
+    top.className = "signal-card-top";
+    const name = document.createElement("strong");
+    name.className = "signal-name";
+    name.textContent = toolStatus.display_name || toolStatus.tool;
+    const status = document.createElement("span");
+    status.className = "signal-status mono";
+    status.textContent = liveSignalStatusLabel(state);
+    top.appendChild(name);
+    top.appendChild(status);
+
+    const meta = document.createElement("div");
+    meta.className = "signal-meta";
+    const latestTimestamp = toolStatus?.latest_event?.timestamp || "";
+    const processCount = Number(toolStatus?.active_process_count || 0);
+    const runtimeCount = Number(toolStatus?.active_runtime_count || 0);
+    const processText = processCount > 0 ? ` · ${processCount} local proc` : "";
+    const runtimeText = runtimeCount > 0 ? ` · ${runtimeCount} wrapper runtime` : "";
+    meta.textContent = latestTimestamp
+      ? `${t().signal.latestLive} · ${formatAbsoluteTime(latestTimestamp)} · ${formatRelativeAge("", latestTimestamp)}${processText}${runtimeText}`
+      : `${t().signal.latestLive} · ${t().signal.noData}${processText}${runtimeText}`;
+
+    card.appendChild(top);
+    card.appendChild(meta);
+
+    if (runtimeCount > 0) {
+      const runtime = document.createElement("div");
+      runtime.className = "signal-note";
+      runtime.textContent = isChinese()
+        ? `${t().signal.wrapperLive} ${runtimeCount} 个`
+        : isJapanese()
+          ? `${t().signal.wrapperLive} ${runtimeCount} 件`
+          : `${t().signal.wrapperLive}: ${runtimeCount}`;
+      card.appendChild(runtime);
+    }
+
+    if (processCount > 0) {
+      const proc = document.createElement("div");
+      proc.className = "signal-note";
+      proc.textContent = isChinese()
+        ? `检测到 ${processCount} 个本地相关进程`
+        : isJapanese()
+          ? `関連するローカルプロセスを ${processCount} 件検出`
+          : `Detected ${processCount} local related process${processCount === 1 ? "" : "es"}`;
+      card.appendChild(proc);
+    }
+
+    if (state !== "healthy" && toolStatus.installation_status === "installed") {
+      const note = document.createElement("div");
+      note.className = "signal-note";
+      note.textContent = t().signal.possibleGap;
+      card.appendChild(note);
+    }
+
+    signalGrid.appendChild(card);
+  });
+}
+
 function syncIntegrationPanelLabel() {
   integrationToggleHint.textContent = integrationPanel.open
     ? t().integration.toggle.collapse
@@ -763,6 +1359,54 @@ function syncIntegrationPanelLabel() {
 function restoreIntegrationPanelState() {
   integrationPanel.open = window.localStorage.getItem(INTEGRATION_PANEL_KEY) === "1";
   syncIntegrationPanelLabel();
+}
+
+function pickWideLane(lanes) {
+  const candidates = [
+    { id: "running", count: lanes.running.length, priority: 1 },
+    { id: "ready", count: lanes.ready.length, priority: 0 },
+  ].filter((candidate) => candidate.count > 5);
+
+  if (!candidates.length) {
+    return "none";
+  }
+
+  candidates.sort((left, right) => {
+    if (left.count !== right.count) {
+      return right.count - left.count;
+    }
+    return right.priority - left.priority;
+  });
+  return candidates[0].id;
+}
+
+function syncAttentionSidebar(attentionCount = 0) {
+  attentionSidebar.dataset.open = attentionSidebarOpen ? "true" : "false";
+  attentionSidebar.dataset.alert = attentionCount > 0 ? "true" : "false";
+  attentionToggle.setAttribute("aria-expanded", attentionSidebarOpen ? "true" : "false");
+  attentionPanel.setAttribute("aria-hidden", attentionSidebarOpen ? "false" : "true");
+  attentionPanel.inert = !attentionSidebarOpen;
+  attentionToggleLabel.textContent = t().labels.attention;
+  attentionToggleHint.textContent = attentionSidebarOpen
+    ? t().labels.collapseAttention
+    : t().labels.expandAttention;
+  attentionToggleCount.textContent = laneCountLabel(attentionCount);
+  attentionToggleCount.hidden = attentionCount === 0;
+}
+
+function setAttentionSidebarOpen(open) {
+  attentionSidebarOpen = open;
+  window.localStorage.setItem(ATTENTION_SIDEBAR_KEY, attentionSidebarOpen ? "1" : "0");
+}
+
+function restoreAttentionSidebarState() {
+  attentionSidebarOpen = window.localStorage.getItem(ATTENTION_SIDEBAR_KEY) === "1";
+  syncAttentionSidebar(0);
+}
+
+function applyBoardLayout(lanes) {
+  flowboard.dataset.wideLane = pickWideLane(lanes);
+  syncAttentionSidebar(lanes.attention.length);
 }
 
 function renderHookStatus(statusPayload) {
@@ -846,6 +1490,16 @@ function laneCountLabel(count) {
   return `${count}`;
 }
 
+function historyToggleLabel(count, open) {
+  if (isChinese()) {
+    return `${open ? "收起" : "查看"}另外 ${count} 次会话`;
+  }
+  if (isJapanese()) {
+    return `ほか${count}件のセッションを${open ? "折りたたむ" : "表示"}`;
+  }
+  return `${open ? "Hide" : "Show"} ${count} more sessions`;
+}
+
 function createEmptyState(id, message) {
   const empty = document.createElement("div");
   empty.className = "empty-card";
@@ -894,6 +1548,9 @@ function renderLane(id, tasks, emptyMessage) {
   groups.forEach((group) => {
     const section = projectGroupTemplate.content.firstElementChild.cloneNode(true);
     section.open = true;
+    if (group.projectPath === currentSelectedProject) {
+      section.classList.add("is-selected-project");
+    }
 
     section.querySelector(".project-group-title").textContent = group.projectLabel;
     section.querySelector(".project-group-title").title = group.projectPath;
@@ -904,13 +1561,39 @@ function renderLane(id, tasks, emptyMessage) {
 
     const summary = section.querySelector(".project-group-summary");
     if (group.tasks.length > 1) {
-      summary.appendChild(
-        makeBadge(
-          isChinese()
+    summary.appendChild(
+      makeBadge(
+        isChinese()
             ? `${group.tasks.length} 项`
             : isJapanese()
               ? `${group.tasks.length} 件`
               : `${group.tasks.length} ${group.tasks.length === 1 ? t().words.task : t().words.tasks}`,
+          "active",
+        ),
+      );
+    }
+    const humanCount = group.tasks.filter((task) => task.owner_type === "human").length;
+    const aiCount = group.tasks.filter((task) => task.owner_type !== "human").length;
+    if (humanCount > 0) {
+      summary.appendChild(
+        makeBadge(
+          isChinese()
+            ? `${humanCount} 人工`
+            : isJapanese()
+              ? `人 ${humanCount}`
+              : `${humanCount} Human`,
+          "reason",
+        ),
+      );
+    }
+    if (aiCount > 0 && humanCount > 0) {
+      summary.appendChild(
+        makeBadge(
+          isChinese()
+            ? `${aiCount} AI`
+            : isJapanese()
+              ? `AI ${aiCount}`
+              : `${aiCount} AI`,
           "active",
         ),
       );
@@ -930,9 +1613,33 @@ function renderLane(id, tasks, emptyMessage) {
     summary.hidden = summary.children.length === 0;
 
     const stack = section.querySelector(".project-group-stack");
-    group.tasks.forEach((task) => stack.appendChild(renderTask(task)));
+    const [primaryTask, ...historyTasks] = group.tasks;
+    if (primaryTask) {
+      stack.appendChild(renderTask(primaryTask));
+    }
+
+    const history = section.querySelector(".project-group-history");
+    if (historyTasks.length > 0) {
+      history.hidden = false;
+      history.open = isExpanded(id, group);
+      const historyLabel = section.querySelector(".project-group-history-label");
+      const historyStack = section.querySelector(".project-group-history-stack");
+      historyTasks.forEach((task) => historyStack.appendChild(renderTask(task, { history: true })));
+      const syncHistoryLabel = () => {
+        historyLabel.textContent = historyToggleLabel(historyTasks.length, history.open);
+      };
+      syncHistoryLabel();
+      history.addEventListener("toggle", () => {
+        rememberExpansion(id, group.projectPath, history.open);
+        syncHistoryLabel();
+      });
+    } else {
+      history.remove();
+    }
+
     section.querySelector(".project-group-header").addEventListener("click", (event) => {
       event.preventDefault();
+      selectProject(group.projectPath);
     });
     lane.appendChild(section);
   });
@@ -974,6 +1681,26 @@ async function saveTaskLaneOverride(taskKey, displayLane) {
   if (currentSnapshot) {
     renderSnapshot(currentSnapshot);
   }
+}
+
+async function saveDecisionResponse(task, option) {
+  const response = await fetch(DECISION_RESPONSE_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      request_id: task.pending_decision?.request_id,
+      task_key: task.task_key,
+      selected_option_id: option.id,
+      selected_title: option.title,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to save decision response: ${response.status}`);
+  }
+  await hydrate();
 }
 
 function wireDropTargets() {
@@ -1023,6 +1750,7 @@ function renderBoardStatus(snapshot, lanes) {
   const oldestAttentionAge = snapshot.board_health?.oldest_attention_age;
   const activeTasks = lanes.attention.length + lanes.ready.length + lanes.running.length + lanes.verify.length;
   const attentionCount = lanes.attention.length;
+  const latestLiveHook = newestLiveHookTimestamp();
 
   primary.textContent = `${t().words.refreshed} ${refreshedAt}`;
 
@@ -1043,6 +1771,22 @@ function renderBoardStatus(snapshot, lanes) {
         ? `${t().words.newestUsableEvent} ${formatRelativeAge(newestEventAge)} ・ ${t().words.skippedLines}`
         : `${t().words.newestUsableEvent} ${formatRelativeAge(newestEventAge)} · ${t().words.skippedLines}`;
     return;
+  }
+
+  if (lanes.running.length === 0 && latestLiveHook) {
+    const latestLiveHookAge = Date.now() - timestampValue(latestLiveHook);
+    if (latestLiveHookAge > 20 * 60 * 1000) {
+      const runtimeCount = activeRuntimeCount();
+      detail.textContent =
+        runtimeCount > 0
+          ? isChinese()
+            ? `进行中为空，但检测到 ${runtimeCount} 个 wrapper 活跃会话；说明 live hook 还没跟上。`
+            : isJapanese()
+              ? `進行中は空ですが、wrapper のアクティブセッションを ${runtimeCount} 件検出しました。live hook が追いついていません。`
+              : `Running is empty, but ${runtimeCount} wrapper sessions are still active. Live hooks have not caught up yet.`
+          : missingLiveSignalMessage(latestLiveHook);
+      return;
+    }
   }
 
   const freshnessText = newestEventAge
@@ -1073,6 +1817,11 @@ function applyStaticCopy() {
   document.getElementById("hero-eyebrow").textContent = langCopy.heroEyebrow;
   document.getElementById("hero-title").textContent = langCopy.heroTitle;
   document.getElementById("hero-lede").textContent = langCopy.heroLede;
+  document.getElementById("detail-eyebrow").textContent = langCopy.detail.eyebrow;
+  detailClearButton.textContent = langCopy.detail.clear;
+  document.getElementById("signal-eyebrow").textContent = langCopy.signal.eyebrow;
+  document.getElementById("signal-title").textContent = langCopy.signal.title;
+  document.getElementById("signal-copy").textContent = langCopy.signal.copy;
   document.getElementById("integration-eyebrow").textContent = langCopy.integration.eyebrow;
   document.getElementById("integration-title").textContent = langCopy.integration.title;
   document.getElementById("integration-lede").textContent = langCopy.integration.lede;
@@ -1081,7 +1830,9 @@ function applyStaticCopy() {
   document.getElementById("tool-filter-label").textContent = langCopy.labels.tool;
   document.getElementById("project-filter-label").textContent = langCopy.labels.project;
   document.getElementById("risk-only-label").textContent = langCopy.labels.riskOnly;
-  expandAttentionButton.textContent = langCopy.labels.expandAttention;
+  expandAttentionButton.textContent = attentionSidebarOpen
+    ? langCopy.labels.collapseAttention
+    : langCopy.labels.expandAttention;
   collapseDoneButton.textContent = langCopy.labels.collapseDone;
   refreshButton.textContent = langCopy.labels.refresh;
   document.getElementById("lane-title-attention").textContent = langCopy.labels.attention;
@@ -1118,10 +1869,13 @@ function renderSnapshot(snapshot) {
   writeUrlState();
 
   const lanes = splitBoard(snapshot);
+  applyBoardLayout(lanes);
   renderSummary(lanes);
   renderSystemStrip(snapshot);
   renderBoardStatus(snapshot, lanes);
+  renderLiveSignalDiagnostics();
   renderHookStatus(currentHookStatus);
+  renderDetailPanel(snapshot);
 
   const empty = currentRiskOnly ? t().empty.riskOnly : null;
   renderLane("needs-attention", lanes.attention, empty || t().empty.attention);
@@ -1162,6 +1916,13 @@ async function hydrate() {
   }
 
   applyStaticCopy();
+  applyBoardLayout({
+    attention: [],
+    ready: [],
+    running: [],
+    verify: [],
+    done: [],
+  });
   renderHookStatus(currentHookStatus);
   renderSystemStrip({ system_state: "snapshot_error_degraded" });
   document.getElementById("board-status-primary").textContent = t().words.snapshotUnavailable;
@@ -1209,11 +1970,12 @@ refreshButton.addEventListener("click", () => {
 });
 
 expandAttentionButton.addEventListener("click", () => {
-  if (!currentSnapshot) {
-    return;
+  setAttentionSidebarOpen(true);
+  if (currentSnapshot) {
+    renderSnapshot(currentSnapshot);
+  } else {
+    syncAttentionSidebar(0);
   }
-  setExpansionForLane("needs-attention", splitBoard(currentSnapshot).attention, true);
-  renderSnapshot(currentSnapshot);
 });
 
 collapseDoneButton.addEventListener("click", () => {
@@ -1222,6 +1984,19 @@ collapseDoneButton.addEventListener("click", () => {
   }
   setExpansionForLane("recently-done", splitBoard(currentSnapshot).done, false);
   renderSnapshot(currentSnapshot);
+});
+
+detailClearButton.addEventListener("click", () => {
+  clearSelection();
+});
+
+attentionToggle.addEventListener("click", () => {
+  setAttentionSidebarOpen(!attentionSidebarOpen);
+  if (currentSnapshot) {
+    renderSnapshot(currentSnapshot);
+  } else {
+    syncAttentionSidebar(0);
+  }
 });
 
 themeButtons.forEach((button) => {
@@ -1238,6 +2013,7 @@ langButtons.forEach((button) => {
       renderSnapshot(currentSnapshot);
     } else {
       applyStaticCopy();
+      renderLiveSignalDiagnostics();
       renderHookStatus(currentHookStatus);
       writeUrlState();
     }
@@ -1252,6 +2028,7 @@ integrationPanel.addEventListener("toggle", () => {
 applyUrlState();
 applyTheme(currentTheme);
 restoreIntegrationPanelState();
+restoreAttentionSidebarState();
 applyStaticCopy();
 wireDropTargets();
 hydrate();

@@ -15,6 +15,10 @@ launcher / wrapper
 
 No daemon. No cloud sync. No remote control plane.
 
+Future human-in-the-loop decision support is described separately in
+[DECISION_BROKER.md](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/DECISION_BROKER.md).
+That proposal is intentionally not part of the v1 runtime contract yet.
+
 ## Core pieces
 
 ### Event ingestion
@@ -87,6 +91,20 @@ Current design principles:
 - project-grouped tasks
 - remembered expand/collapse state
 - explicit degraded / no-tools / no-tasks system states
+
+## Future decision layer
+
+Relayboard may later grow a local decision broker for human-in-the-loop task
+resolution.
+
+If that happens, the control boundary should stay explicit:
+
+- native hooks remain observational
+- decision requests come from wrappers, SDK hosts, or explicit tool adapters
+- Relayboard stores and renders structured choices
+- hard blocking is allowed only on tool-specific, opt-in runtimes we actually control
+
+This avoids turning prompt hooks into a hidden control plane.
 
 ### Installer boundary
 
@@ -164,6 +182,10 @@ The repo includes a curated baseline demo state. Use it to clear smoke-test nois
 - daemonized ingestion service
 - orchestration or reverse task assignment
 - AI similarity clustering across tasks
+
+Potential future decision handling is not a contradiction here. It would be a
+new, explicit local adapter contract, not a hidden hook-driven orchestration
+layer.
 
 ## Why this shape
 

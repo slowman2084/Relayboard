@@ -8,17 +8,35 @@ import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from datetime import UTC, datetime
 from pathlib import Path
+import subprocess
 from tempfile import NamedTemporaryFile
 import os
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
-DATA_DIR = ROOT / "data"
-TASK_LANE_OVERRIDES_PATH = DATA_DIR / "task_lane_overrides.json"
 PORT = 8421
 
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-def read_task_lane_overrides(path: Path = TASK_LANE_OVERRIDES_PATH) -> dict[str, dict[str, str]]:
+from scripts.decision_store import append_decision_response
+
+
+def resolve_data_dir() -> Path:
+    return Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
+
+
+def resolve_task_lane_overrides_path() -> Path:
+    return resolve_data_dir() / "task_lane_overrides.json"
+
+
+def resolve_decision_responses_path() -> Path:
+    return resolve_data_dir() / "decision_responses.ndjson"
+
+
+def read_task_lane_overrides(path: Path | None = None) -> dict[str, dict[str, str]]:
+    path = path or resolve_task_lane_overrides_path()
     if not path.exists():
         return {}
     try:
@@ -42,8 +60,9 @@ def save_task_lane_override(
     display_lane: str | None,
     *,
     updated_at: str | None = None,
-    path: Path = TASK_LANE_OVERRIDES_PATH,
+    path: Path | None = None,
 ) -> dict[str, dict[str, str]]:
+    path = path or resolve_task_lane_overrides_path()
     overrides = read_task_lane_overrides(path)
     if display_lane is None:
         overrides.pop(task_key, None)
@@ -58,13 +77,48 @@ def save_task_lane_override(
     return overrides
 
 
+def refresh_snapshot() -> int:
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "generate_snapshot.py")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode
+
+
+def save_decision_response(
+    request_id: str,
+    task_key: str,
+    selected_option_id: str,
+    *,
+    selected_title: str = "",
+    updated_at: str | None = None,
+    source: str = "relayboard-ui",
+    path: Path | None = None,
+) -> dict[str, object]:
+    path = path or resolve_decision_responses_path()
+    return append_decision_response(
+        {
+            "request_id": request_id,
+            "task_key": task_key,
+            "selected_option_id": selected_option_id,
+            "selected_title": selected_title,
+            "timestamp": updated_at
+            or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "source": source,
+        },
+        path=path,
+    )
+
+
 class Handler(SimpleHTTPRequestHandler):
     def translate_path(self, path: str) -> str:
         clean = path.split("?", 1)[0]
         if clean == "/" or clean == "":
             return str(WEB_DIR / "index.html")
         if clean.startswith("/data/"):
-            return str(DATA_DIR / clean.removeprefix("/data/"))
+            return str(resolve_data_dir() / clean.removeprefix("/data/"))
         return str(WEB_DIR / clean.removeprefix("/"))
 
     def _send_json(self, status: int, payload: dict[str, object]) -> None:
@@ -77,15 +131,29 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         clean = self.path.split("?", 1)[0]
-        if clean != "/api/task-lane-overrides":
-            self.send_error(404, "Not Found")
+        if clean == "/api/task-lane-overrides":
+            self._handle_task_lane_override()
             return
+        if clean == "/api/decision-responses":
+            self._handle_decision_response()
+            return
+        self.send_error(404, "Not Found")
 
+    def _read_json_body(self) -> dict[str, object] | None:
         length = int(self.headers.get("Content-Length", "0"))
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except Exception:  # noqa: BLE001
             self._send_json(400, {"error": "invalid_json"})
+            return None
+        if not isinstance(payload, dict):
+            self._send_json(400, {"error": "invalid_json"})
+            return None
+        return payload
+
+    def _handle_task_lane_override(self) -> None:
+        payload = self._read_json_body()
+        if payload is None:
             return
 
         task_key = str(payload.get("task_key", "")).strip()
@@ -113,6 +181,46 @@ class Handler(SimpleHTTPRequestHandler):
                 "task_key": task_key,
                 "display_lane": display_lane,
                 "override": overrides.get(task_key),
+            },
+        )
+
+    def _handle_decision_response(self) -> None:
+        payload = self._read_json_body()
+        if payload is None:
+            return
+
+        request_id = str(payload.get("request_id", "")).strip()
+        task_key = str(payload.get("task_key", "")).strip()
+        selected_option_id = str(payload.get("selected_option_id", "")).strip()
+        selected_title = str(payload.get("selected_title", "")).strip()
+        updated_at = payload.get("updated_at")
+        if not request_id:
+            self._send_json(400, {"error": "missing_request_id"})
+            return
+        if not task_key:
+            self._send_json(400, {"error": "missing_task_key"})
+            return
+        if not selected_option_id:
+            self._send_json(400, {"error": "missing_selected_option_id"})
+            return
+        if updated_at is not None and not isinstance(updated_at, str):
+            self._send_json(400, {"error": "invalid_updated_at"})
+            return
+
+        entry = save_decision_response(
+            request_id,
+            task_key,
+            selected_option_id,
+            selected_title=selected_title,
+            updated_at=updated_at,
+        )
+        refresh_code = refresh_snapshot()
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "response": entry,
+                "snapshot_refreshed": refresh_code == 0,
             },
         )
 

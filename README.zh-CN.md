@@ -16,6 +16,9 @@ Relayboard 会把原生 hooks、wrapper 事件和本地快照整理成一块安�
 当前版本：`0.1.0`  
 更新记录：[CHANGELOG.md](CHANGELOG.md)  
 架构说明：[ARCHITECTURE.md](ARCHITECTURE.md)  
+决策流设计：[DECISION_BROKER.md](DECISION_BROKER.md)  
+决策流 Phase 1 计划：[DECISION_PHASE1_PLAN.md](DECISION_PHASE1_PLAN.md)  
+决策流 Phase 2 适配契约：[DECISION_PHASE2_ADAPTERS.md](DECISION_PHASE2_ADAPTERS.md)  
 快速开始：[QUICKSTART.md](QUICKSTART.md)  
 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)  
 许可证：[LICENSE](LICENSE)
@@ -34,14 +37,18 @@ Relayboard 用五条工作流泳道，把这些状态放到同一块板上：
 
 它的设计目标是默认保持安静，优先暴露风险，并且让人与 AI 之间的交接始终可见。
 
+现在它也可以读入本地的人类 todo 文件，把人工任务和 AI 任务并排展示，并先用“同项目弱关联”而不是激进自动合并。
+
 ## 当前已经可用的能力
 
 - 已验证的用户级 hook 安装：`codex-cli`、`claude-code`、`codebuddy-ide`
 - 基于 wrapper 的生命周期采集：`scripts/run_with_event.py`
-- 日常启动器：`scripts/bin/codexw` 和 `scripts/bin/claudew`
+- 日常启动器：`scripts/bin/codexw`、`scripts/bin/claudew`、`scripts/bin/codebuddyw` 和 `scripts/bin/cursorw`
+- 第一批真正可用的 soft-block adapter：`scripts/bin/codex-decision`、`scripts/bin/claude-decision`、`scripts/bin/codebuddy-decision` 和 `scripts/bin/cursor-decision`
 - 原生 hook 桥接：`scripts/hook_event_bridge.py`
 - 本地快照输出：`data/snapshot.json`
 - 实时 hook / 安装状态：`data/hook_status.json`
+- 可选的人类任务源：`工作日志.todo`
 - 不污染真实数据的原生 hook dry-run 验证
 - UI 中的主题和语言切换
 
@@ -74,6 +81,8 @@ source shell/agents-whiteboard.bash
 ```text
 launcher / wrapper / native hooks
   -> data/events.ndjson
+human todo file
+  -> synthetic human tasks
   -> scripts/generate_snapshot.py
   -> data/snapshot.json
   -> data/hook_status.json
@@ -84,9 +93,12 @@ launcher / wrapper / native hooks
 
 - 本地文件
 - 追加写事件日志
+- 只读导入人工 todo
 - 原子化快照写入
 - 显式的工作流规则
 - 没有云依赖
+
+默认的人类任务源是 `/Users/wenxinhuang/Documents/all_in_one/工作日志.todo`。你也可以通过 `AGENTS_WHITEBOARD_HUMAN_TODO_PATH=/path/to/file.todo` 指到别的文件。为了避免测试或临时环境污染真实数据，只要 `AGENTS_WHITEBOARD_DATA_DIR` 指向的不是默认数据目录，Relayboard 就不会自动读取你的真实 todo 文件，除非你显式开启。
 
 ## 支持的工具
 
@@ -132,6 +144,41 @@ python3 scripts/run_with_event.py \
   --task-title "Wrapper smoke" \
   --project-path "$PWD" \
   -- echo "hello from wrapper"
+```
+
+发起一个 Codex 决策请求：
+
+```bash
+codex-decision request \
+  --project-path "$PWD" \
+  --task-title "决定下一步实现路线" \
+  --question "下一步先走哪条线？" \
+  --option "稳妥增量" \
+  --option "快速重写"
+```
+
+把已经选完的 Relayboard 决策直接续到新的 Codex 会话里：
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codexw
+```
+
+把已经选完的 Relayboard 决策直接续到新的 Claude 会话里：
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 claudew
+```
+
+把已经选完的 Relayboard 决策直接续到新的 CodeBuddy 会话里：
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codebuddyw
+```
+
+把已经选完的 Relayboard 决策直接续到新的 Cursor Agent 会话里：
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 cursorw
 ```
 
 查看工具能力元数据：
@@ -203,6 +250,14 @@ relayboard/
 - 只有在确认回滚安全的工具上，才提供已验证的用户级自动安装
 - 其他工具都停留在 `detect -> guide -> render -> dry-run`
 - 当原生 hooks 不够确定时，wrapper 采集仍然是最诚实的兜底方案
+
+Relayboard 也会刻意把“观察”和未来的“控制”分开：
+
+- native hooks 只负责镜像生命周期状态
+- wrapper / SDK adapter 以后才可能发起结构化的人类决策请求
+- prompt hooks 不应该承担通用阻塞机制
+
+这部分的正式设计见 [DECISION_BROKER.md](DECISION_BROKER.md)。
 
 更多说明见 [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md)。
 

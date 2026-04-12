@@ -15,6 +15,8 @@ from scripts.generate_snapshot import atomic_write_json, load_events, reduce_eve
 
 EVENTS_PATH = ROOT / "data" / "events.ndjson"
 SNAPSHOT_PATH = ROOT / "data" / "snapshot.json"
+DECISION_REQUESTS_PATH = ROOT / "data" / "decision_requests.ndjson"
+DECISION_RESPONSES_PATH = ROOT / "data" / "decision_responses.ndjson"
 
 BASELINE_EVENTS = [
     {
@@ -66,6 +68,9 @@ def reset_demo_state() -> dict[str, int]:
         "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in BASELINE_EVENTS),
         encoding="utf-8",
     )
+    for path in (DECISION_REQUESTS_PATH, DECISION_RESPONSES_PATH):
+        if path.exists():
+            path.unlink()
     events, _ = load_events(EVENTS_PATH)
     snapshot = reduce_events(events)
     atomic_write_json(snapshot, SNAPSHOT_PATH)

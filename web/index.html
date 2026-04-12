@@ -69,68 +69,103 @@
         <button class="refresh-button primary-button" id="refresh-button" type="button">立即刷新</button>
       </section>
 
+      <section class="signal-strip" id="signal-strip" aria-label="Live hook diagnostics">
+        <div class="signal-strip-head">
+          <div>
+            <p class="eyebrow" id="signal-eyebrow">实时信号诊断</p>
+            <h2 class="signal-title" id="signal-title">哪些工具真的在回传 live hook，一眼看清。</h2>
+          </div>
+          <p class="signal-copy" id="signal-copy">这里专门解释“为什么进行中为空”，以及哪些工具可能正在运行但没有命中 hook 或 wrapper。</p>
+        </div>
+        <div class="signal-grid" id="signal-grid"></div>
+      </section>
+
       <div class="flowboard-shell">
-        <main class="flowboard" aria-label="Task supervision board">
-          <section class="flow-lane attention-lane">
-            <div class="lane-head">
-              <div class="lane-title-row">
-                <h2 id="lane-title-attention">异常箱</h2>
-                <span class="lane-count" id="lane-count-attention">0</span>
-              </div>
-              <p id="lane-copy-attention">阻塞、陈旧、可疑的先放这里。</p>
-            </div>
-            <div class="lane-body" id="needs-attention"></div>
-          </section>
+        <div class="board-layout">
+          <aside class="attention-sidebar" id="attention-sidebar" data-open="false" data-alert="false">
+            <button
+              class="attention-toggle"
+              id="attention-toggle"
+              type="button"
+              aria-expanded="false"
+              aria-controls="attention-panel"
+            >
+              <span class="attention-toggle-count" id="attention-toggle-count" hidden>0</span>
+              <span class="attention-toggle-label" id="attention-toggle-label">异常箱</span>
+              <span class="attention-toggle-hint mono" id="attention-toggle-hint">展开异常箱</span>
+            </button>
 
-          <section class="flow-lane ready-lane">
-            <div class="lane-head">
-              <div class="lane-title-row">
-                <h2 id="lane-title-ready">待继续</h2>
-                <span class="lane-count" id="lane-count-ready">0</span>
+            <section class="flow-lane attention-lane attention-panel" id="attention-panel">
+              <div class="lane-head">
+                <div class="lane-title-row">
+                  <h2 id="lane-title-attention">异常箱</h2>
+                  <span class="lane-count" id="lane-count-attention">0</span>
+                </div>
+                <p id="lane-copy-attention">阻塞、陈旧、可疑的先放这里。</p>
               </div>
-              <p id="lane-copy-ready">最近一周内动过，现在停在可继续推进的位置。</p>
-            </div>
-            <div class="lane-body" id="ready-lane"></div>
-          </section>
+              <div class="lane-body" id="needs-attention"></div>
+            </section>
+          </aside>
 
-          <section class="flow-lane running-lane">
-            <div class="lane-head">
-              <div class="lane-title-row">
-                <h2 id="lane-title-running">进行中</h2>
-                <span class="lane-count" id="lane-count-running">0</span>
+          <main class="flowboard" id="flowboard" aria-label="Task supervision board" data-wide-lane="none">
+            <section class="flow-lane ready-lane">
+              <div class="lane-head">
+                <div class="lane-title-row">
+                  <h2 id="lane-title-ready">待继续</h2>
+                  <span class="lane-count" id="lane-count-ready">0</span>
+                </div>
+                <p id="lane-copy-ready">最近一周内动过，现在停在可继续推进的位置。</p>
               </div>
-              <div class="lane-live-band" aria-hidden="true">
-                <span class="lane-live-dot"></span>
-                <span class="lane-live-track"></span>
-                <span class="lane-live-spark"></span>
-              </div>
-              <p id="lane-copy-running">真正长期驻留的一列，密度最高。</p>
-            </div>
-            <div class="lane-body" id="in-progress"></div>
-          </section>
+              <div class="lane-body" id="ready-lane"></div>
+            </section>
 
-          <section class="flow-lane verify-lane">
-            <div class="lane-head">
-              <div class="lane-title-row">
-                <h2 id="lane-title-verify">待你处理</h2>
-                <span class="lane-count" id="lane-count-verify">0</span>
+            <section class="flow-lane running-lane">
+              <div class="lane-head">
+                <div class="lane-title-row">
+                  <h2 id="lane-title-running">进行中</h2>
+                  <span class="lane-count" id="lane-count-running">0</span>
+                </div>
+                <p id="lane-copy-running">真正长期驻留的一列，密度最高。</p>
               </div>
-              <p id="lane-copy-verify">AI 已经停下，并且明显把球交回给你。</p>
-            </div>
-            <div class="lane-body" id="verify-lane"></div>
-          </section>
+              <div class="lane-body" id="in-progress"></div>
+            </section>
 
-          <section class="flow-lane done-lane">
-            <div class="lane-head">
-              <div class="lane-title-row">
-                <h2 id="lane-title-done">最近结束</h2>
-                <span class="lane-count" id="lane-count-done">0</span>
+            <section class="flow-lane verify-lane">
+              <div class="lane-head">
+                <div class="lane-title-row">
+                  <h2 id="lane-title-verify">待你处理</h2>
+                  <span class="lane-count" id="lane-count-verify">0</span>
+                </div>
+                <p id="lane-copy-verify">AI 已经停下，并且明显把球交回给你。</p>
               </div>
-              <p id="lane-copy-done">只收真正像收尾的会话，避免把所有停下来的都误叫完成。</p>
+              <div class="lane-body" id="verify-lane"></div>
+            </section>
+
+            <section class="flow-lane done-lane">
+              <div class="lane-head">
+                <div class="lane-title-row">
+                  <h2 id="lane-title-done">最近结束</h2>
+                  <span class="lane-count" id="lane-count-done">0</span>
+                </div>
+                <p id="lane-copy-done">只收真正像收尾的会话，避免把所有停下来的都误叫完成。</p>
+              </div>
+              <div class="lane-body" id="recently-done"></div>
+            </section>
+          </main>
+
+          <aside class="detail-panel" id="detail-panel" aria-label="Task details">
+            <div class="detail-head">
+              <p class="eyebrow" id="detail-eyebrow">任务详情</p>
+              <div class="detail-title-row">
+                <h2 id="detail-title">选择一个项目</h2>
+                <button class="detail-clear" id="detail-clear" type="button" hidden>清空</button>
+              </div>
+              <p class="detail-meta" id="detail-meta">点击任意项目或任务，查看人类与 AI 的合并视角。</p>
             </div>
-            <div class="lane-body" id="recently-done"></div>
-          </section>
-        </main>
+            <div class="detail-summary" id="detail-summary"></div>
+            <div class="detail-activity" id="detail-activity"></div>
+          </aside>
+        </div>
       </div>
 
       <details class="integration-strip" id="integration-panel" aria-label="Hook integration status">
@@ -161,6 +196,12 @@
         </summary>
         <div class="project-group-path mono"></div>
         <div class="project-group-stack"></div>
+        <details class="project-group-history" hidden>
+          <summary class="project-group-history-toggle">
+            <span class="project-group-history-label"></span>
+          </summary>
+          <div class="project-group-history-stack"></div>
+        </details>
       </details>
     </template>
 
@@ -173,8 +214,14 @@
             <span class="age"></span>
           </div>
         </div>
+        <p class="task-project mono"></p>
         <h3 class="task-title"></h3>
+        <p class="task-context" hidden></p>
         <p class="task-progress"></p>
+        <section class="task-decision" hidden>
+          <p class="task-decision-question"></p>
+          <div class="task-decision-options"></div>
+        </section>
         <div class="task-meta mono">
           <span class="tool"></span>
           <span class="timestamp"></span>

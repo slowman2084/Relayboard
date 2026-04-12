@@ -9,11 +9,11 @@ Confidence labels:
 
 | Tool | Hook / Rule / Script Surface | Likely Config Path | Events We Can Capture in v1 | Can Write Local File? | Scriptable Install? | Fallback | Confidence |
 |------|------------------------------|--------------------|-----------------------------|-----------------------|---------------------|----------|------------|
-| Codex CLI | Official hooks docs plus project/user hooks.json, gated by `codex_hooks=true` | `~/.codex/hooks.json`, `<repo>/.codex/hooks.json`, plus `~/.codex/config.toml` feature flag | today: wrapper lifecycle via `run_with_event.py` / `codexw`; native starter hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` | Yes through wrapper path and repo-local example config | Yes for merge-safe user-scope install; project scope still manual | use launcher/wrapper if you do not want user-level config changes | High for config path and hook shape, Medium for user-scope auto-install safety |
-| Claude Code | Official settings-file hooks surface with merged user/project/local scopes | `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json` | today: wrapper lifecycle via `run_with_event.py` / `claudew`; native starter hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` | Yes through wrapper path and repo-local example config | Yes for merge-safe user-scope install; project scope still manual | prefer project/local settings examples when you do not want shared user hooks | High for config path and hook shape, Medium for user-scope auto-install safety |
-| Cursor | Beta hooks with project/user/system hooks.json files | `.cursor/hooks.json`, `~/.cursor/hooks.json`, `/etc/cursor/hooks.json` | starter native hooks for `sessionStart`, `beforeSubmitPrompt`, `beforeShellExecution`, `afterShellExecution`, `stop` | Yes through repo-local example config | Not yet safely for config patching | manual instructions first, then adapter | Medium |
+| Codex CLI | Official hooks docs plus project/user hooks.json, gated by `codex_hooks=true` | `~/.codex/hooks.json`, `<repo>/.codex/hooks.json`, plus `~/.codex/config.toml` feature flag | today: wrapper lifecycle via `run_with_event.py` / `codexw`; native starter hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`; soft-block decisions via `codex-decision` | Yes through wrapper path and repo-local example config | Yes for merge-safe user-scope install; project scope still manual | use launcher/wrapper if you do not want user-level config changes | High for config path and hook shape, Medium for user-scope auto-install safety |
+| Claude Code | Official settings-file hooks surface with merged user/project/local scopes | `~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json` | today: wrapper lifecycle via `run_with_event.py` / `claudew`; native starter hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`; soft-block decisions via `claude-decision` | Yes through wrapper path and repo-local example config | Yes for merge-safe user-scope install; project scope still manual | prefer project/local settings examples when you do not want shared user hooks | High for config path and hook shape, Medium for user-scope auto-install safety |
+| Cursor | Beta hooks with project/user/system hooks.json files plus local `cursor-agent` CLI | `.cursor/hooks.json`, `~/.cursor/hooks.json`, `/etc/cursor/hooks.json`, `~/.local/bin/cursor-agent` | starter native hooks for `sessionStart`, `beforeSubmitPrompt`, `beforeShellExecution`, `afterShellExecution`, `stop`; wrapper lifecycle via `cursorw`; soft-block decisions via `cursor-decision` | Yes through repo-local example config and local agent wrapper | Not yet safely for config patching | prefer local agent wrapper before editing beta hook config | Medium |
 | CodeBuddy IDE | Official settings-based hooks compatible with Claude-style config | `~/.codebuddy/settings.json`, `.codebuddy/settings.json`, `.codebuddy/settings.local.json` | native starter hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` | Yes through repo-local example config | Yes for merge-safe user-scope install; project scope still manual | prefer project/local settings examples when you do not want shared user hooks | Medium |
-| CodeBuddy CLI / SDK | Code-registered hook callbacks rather than a single settings file | custom TS/Python SDK entrypoint | starter wiring via `render-template`; verified dry-run coverage for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUseFailure`, `SessionEnd` | Yes through SDK host code and generated example files | No generic patcher; use generated SDK scaffolds | use wrapper or SDK registration guide | Medium |
+| CodeBuddy CLI / SDK | Code-registered hook callbacks rather than a single settings file | custom TS/Python SDK entrypoint | starter wiring via `render-template`; verified dry-run coverage for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUseFailure`, `SessionEnd`; wrapper lifecycle via `codebuddyw`; soft-block decisions via `codebuddy-decision` | Yes through SDK host code and generated example files | No generic patcher; use generated SDK scaffolds | use wrapper or SDK registration guide | Medium |
 
 ## First Release Recommendation
 
@@ -189,3 +189,14 @@ Every adapter in v1 must implement the same thin contract:
 - `emit_capabilities()` — declare which event fields are reliable
 
 No plugin system. No custom framework. Thin adapters only.
+
+For decision-enabled integrations, Phase 2 adds a second thin contract:
+
+- [DECISION_PHASE2_ADAPTERS.md](/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard/DECISION_PHASE2_ADAPTERS.md)
+
+That contract keeps soft-block explicit:
+
+- emit a local `decision_request`
+- stop the current flow by convention
+- read a later `decision_response`
+- continue on the next turn

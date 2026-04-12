@@ -18,6 +18,13 @@ if str(ROOT) not in sys.path:
 
 from scripts.hook_event_bridge import codex_transcript_task_title
 from scripts.hook_event_bridge import is_weak_task_title
+from scripts.decision_store import DecisionRequest
+from scripts.decision_store import DecisionResponse
+from scripts.decision_store import load_decision_requests
+from scripts.decision_store import load_decision_responses
+from scripts.human_todo import HumanTodo
+from scripts.human_todo import load_human_todos
+from scripts.task_keys import build_task_key
 
 DATA_DIR = Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
 EVENTS_PATH = DATA_DIR / "events.ndjson"
@@ -173,12 +180,13 @@ class Event:
 
     @property
     def task_key(self) -> str:
-        normalized_title = "".join(
-            ch.lower() if ch.isalnum() else "-" for ch in self.task_title.strip()
+        return build_task_key(
+            self.tool,
+            self.project_path,
+            self.session_hint,
+            self.task_title,
+            self.event_id,
         )
-        normalized_title = "-".join(filter(None, normalized_title.split("-")))
-        identity = self.session_hint or normalized_title or self.event_id
-        return "::".join([self.tool, self.project_path, identity])
 
 
 def load_lane_overrides(path: Path) -> dict[str, dict[str, str]]:
@@ -208,6 +216,17 @@ def load_lane_overrides(path: Path) -> dict[str, dict[str, str]]:
 
 def parse_timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def is_weak_resume_progress(progress_text: str) -> bool:
+    normalized = (progress_text or "").strip()
+    if normalized == "Prompt submitted.":
+        return True
+    prefix = "Prompt submitted: "
+    if not normalized.startswith(prefix):
+        return False
+    prompt = normalized[len(prefix) :].strip()
+    return is_weak_task_title(prompt)
 
 
 def load_events(path: Path) -> tuple[list[Event], list[str]]:
@@ -373,13 +392,29 @@ def workflow_stage_for(
 ) -> tuple[str, str | None, dict[str, str] | None]:
     raw_status = task["normalized_raw_status"]
     manual_override = active_manual_lane_override(task, lane_overrides or {})
+    last_updated_at = parse_timestamp(task["timestamp"])
+    if task.get("source_kind") == "human_todo_file":
+        if raw_status in ATTENTION_RAW_STATUSES:
+            return "ATTENTION", None, None
+        if raw_status == "done":
+            return "DONE", None, None
+        return "READY", None, None
     if raw_status in ATTENTION_RAW_STATUSES:
         if manual_override:
             return "DONE", "manual", manual_override
         return "ATTENTION", None, None
     if manual_override:
         return "DONE", "manual", manual_override
-    last_updated_at = parse_timestamp(task["timestamp"])
+    pending_decision = task.get("pending_decision")
+    if pending_decision:
+        decision_timestamp = parse_timestamp(pending_decision["timestamp"])
+        if decision_timestamp >= last_updated_at:
+            return "VERIFY", None, None
+    resolved_decision = task.get("resolved_decision")
+    if resolved_decision:
+        decision_timestamp = parse_timestamp(resolved_decision["timestamp"])
+        if decision_timestamp >= last_updated_at:
+            return "READY", None, None
     if now - last_updated_at >= ENDED_AFTER:
         return "DONE", "inactive", None
     if raw_status in VERIFY_RAW_STATUSES:
@@ -409,11 +444,212 @@ def sort_priority_for(task: dict[str, Any]) -> int:
     return 4
 
 
+def _option_title_lookup(request: DecisionRequest) -> dict[str, str]:
+    return {option.id: option.title for option in request.options}
+
+
+def _decision_summary_text(request: DecisionRequest, response: DecisionResponse | None) -> str:
+    if response:
+        selected_title = response.selected_title or _option_title_lookup(request).get(
+            response.selected_option_id, response.selected_option_id
+        )
+        return f"Choice selected: {selected_title}".strip()
+    return request.question
+
+
+def _base_task_payload(
+    *,
+    now: datetime,
+    task_key: str,
+    tool: str,
+    project_path: str,
+    task_title: str,
+    canonical_status: str,
+    raw_status: str,
+    progress_text: str,
+    timestamp: datetime,
+) -> dict[str, Any]:
+    freshness, age_label = age_bucket(now, timestamp)
+    iso_timestamp = timestamp.isoformat().replace("+00:00", "Z")
+    return {
+        "task_key": task_key,
+        "event_id": f"synthetic::{task_key}",
+        "tool": tool,
+        "project_path": project_path,
+        "task_title": task_title,
+        "canonical_status": canonical_status,
+        "raw_status": raw_status,
+        "normalized_raw_status": normalize_raw_status(tool, raw_status),
+        "progress_text": progress_text,
+        "started_at": iso_timestamp,
+        "timestamp": iso_timestamp,
+        "last_update_age": age_label,
+        "freshness": freshness,
+        "source_kind": "decision_request",
+        "owner_type": "ai",
+        "collaboration_kind": "solo",
+        "linked_human_count": 0,
+        "linked_ai_count": 0,
+    }
+
+
+def _decision_counts(tasks: dict[str, dict[str, Any]], now: datetime) -> dict[str, int]:
+    pending = 0
+    resolved_today = 0
+    for task in tasks.values():
+        if task.get("decision_state") == "pending":
+            pending += 1
+            continue
+        resolved = task.get("resolved_decision")
+        if resolved and parse_timestamp(resolved["timestamp"]).date() == now.date():
+            resolved_today += 1
+    return {
+        "pending": pending,
+        "resolved_today": resolved_today,
+    }
+
+
+def apply_decision_state(
+    tasks: dict[str, dict[str, Any]],
+    requests: list[DecisionRequest],
+    responses: list[DecisionResponse],
+    now: datetime,
+) -> None:
+    latest_requests_by_id: dict[str, DecisionRequest] = {}
+    latest_responses_by_request_id: dict[str, DecisionResponse] = {}
+    for request in requests:
+        latest_requests_by_id[request.request_id] = request
+    for response in responses:
+        latest_responses_by_request_id[response.request_id] = response
+
+    for task in tasks.values():
+        task["decision_state"] = "none"
+        task["decision_request_id"] = None
+        task["pending_decision"] = None
+        task["resolved_decision"] = None
+
+    for request_id, request in latest_requests_by_id.items():
+        response = latest_responses_by_request_id.get(request_id)
+        task_key = request.task_key
+        task = tasks.get(task_key)
+        task_timestamp = parse_timestamp(task["timestamp"]) if task else None
+        if task is None:
+            raw_status = "ready" if response else "verify"
+            task = _base_task_payload(
+                now=now,
+                task_key=task_key,
+                tool=request.tool,
+                project_path=request.project_path,
+                task_title=request.task_title,
+                canonical_status="TODO",
+                raw_status=raw_status,
+                progress_text=_decision_summary_text(request, response),
+                timestamp=response.timestamp if response else request.timestamp,
+            )
+            tasks[task_key] = task
+            task_timestamp = parse_timestamp(task["timestamp"])
+
+        request_payload = request.snapshot_payload()
+        task["decision_request_id"] = request.request_id
+        if response is None:
+            if task_timestamp and task_timestamp > request.timestamp:
+                continue
+            task["decision_state"] = "pending"
+            task["pending_decision"] = request_payload
+            task["resolved_decision"] = None
+            request_timestamp = request.timestamp.isoformat().replace("+00:00", "Z")
+            if parse_timestamp(task["timestamp"]) <= request.timestamp:
+                task["progress_text"] = request.question
+                task["timestamp"] = request_timestamp
+                task["last_update_age"] = age_bucket(now, request.timestamp)[1]
+                task["freshness"] = age_bucket(now, request.timestamp)[0]
+            continue
+
+        selected_title = response.selected_title or _option_title_lookup(request).get(
+            response.selected_option_id, response.selected_option_id
+        )
+        if task_timestamp and task_timestamp > response.timestamp:
+            continue
+        task["decision_state"] = "resolved"
+        task["pending_decision"] = None
+        task["resolved_decision"] = {
+            **response.snapshot_payload(),
+            "selected_title": selected_title,
+            "question": request.question,
+            "blocking_mode": request.blocking_mode,
+        }
+        if parse_timestamp(task["timestamp"]) <= response.timestamp:
+            task["progress_text"] = f"Choice selected: {selected_title}".strip()
+            task["timestamp"] = response.timestamp.isoformat().replace("+00:00", "Z")
+            task["last_update_age"] = age_bucket(now, response.timestamp)[1]
+            task["freshness"] = age_bucket(now, response.timestamp)[0]
+
+
+def apply_human_todos(
+    tasks: dict[str, dict[str, Any]],
+    human_todos: list[HumanTodo],
+    now: datetime,
+) -> None:
+    for item in human_todos:
+        freshness, age_label = age_bucket(now, item.timestamp)
+        canonical_status = CANONICAL_STATUS.get(item.raw_status.lower(), "TODO")
+        iso_timestamp = item.timestamp.isoformat().replace("+00:00", "Z")
+        tasks[item.task_key] = {
+            "task_key": item.task_key,
+            "event_id": f"human::{item.line_number}",
+            "tool": "human",
+            "project_path": item.project_path,
+            "task_title": item.title,
+            "canonical_status": canonical_status,
+            "raw_status": item.raw_status,
+            "normalized_raw_status": normalize_raw_status("human", item.raw_status),
+            "progress_text": item.progress_text,
+            "started_at": iso_timestamp,
+            "timestamp": iso_timestamp,
+            "last_update_age": age_label,
+            "freshness": freshness,
+            "source_kind": "human_todo_file",
+            "owner_type": "human",
+            "collaboration_kind": "solo",
+            "linked_human_count": 0,
+            "linked_ai_count": 0,
+            "group_label": item.group_label,
+            "progress_percent": item.progress_percent,
+            "source_path": item.source_path,
+            "source_line": item.line_number,
+        }
+
+
+def annotate_task_relationships(tasks: dict[str, dict[str, Any]]) -> None:
+    by_project: dict[str, list[dict[str, Any]]] = {}
+    for task in tasks.values():
+        task["owner_type"] = task.get("owner_type") or "ai"
+        task["collaboration_kind"] = "solo"
+        task["linked_human_count"] = 0
+        task["linked_ai_count"] = 0
+        by_project.setdefault(task["project_path"], []).append(task)
+
+    for project_tasks in by_project.values():
+        human_tasks = [task for task in project_tasks if task.get("owner_type") == "human"]
+        ai_tasks = [task for task in project_tasks if task.get("owner_type") != "human"]
+        if not human_tasks or not ai_tasks:
+            continue
+        for task in human_tasks:
+            task["collaboration_kind"] = "shared"
+            task["linked_ai_count"] = len(ai_tasks)
+        for task in ai_tasks:
+            task["collaboration_kind"] = "shared"
+            task["linked_human_count"] = len(human_tasks)
+
+
 def reduce_events(
     events: list[Event],
     *,
     now: datetime | None = None,
     lane_overrides: dict[str, dict[str, str]] | None = None,
+    decision_requests: list[DecisionRequest] | None = None,
+    decision_responses: list[DecisionResponse] | None = None,
+    human_todos: list[HumanTodo] | None = None,
 ) -> dict[str, Any]:
     if now is None:
         now = datetime.now(UTC)
@@ -424,6 +660,13 @@ def reduce_events(
     for event in events:
         freshness, age_label = age_bucket(now, event.timestamp)
         existing = tasks.get(event.task_key)
+        if (
+            existing
+            and existing["canonical_status"] == "DONE"
+            and event.canonical_status == "DOING"
+            and is_weak_resume_progress(event.progress_text)
+        ):
+            continue
         started_at = existing["started_at"] if existing else event.timestamp.isoformat().replace("+00:00", "Z")
         tasks[event.task_key] = {
             "task_key": event.task_key,
@@ -439,7 +682,21 @@ def reduce_events(
             "timestamp": event.timestamp.isoformat().replace("+00:00", "Z"),
             "last_update_age": age_label,
             "freshness": freshness,
+            "source_kind": "event",
+            "owner_type": "ai",
+            "collaboration_kind": "solo",
+            "linked_human_count": 0,
+            "linked_ai_count": 0,
         }
+
+    apply_decision_state(
+        tasks,
+        decision_requests or [],
+        decision_responses or [],
+        now,
+    )
+    apply_human_todos(tasks, human_todos or [], now)
+    annotate_task_relationships(tasks)
 
     for task in tasks.values():
         workflow_stage, done_reason, manual_override = workflow_stage_for(
@@ -503,11 +760,39 @@ def reduce_events(
 
     system_state = "ready"
     if not events:
-        system_state = "no_tools_connected"
+        system_state = "ready" if ordered else "no_tools_connected"
     elif not any(workflow_lanes[lane] for lane in ("attention", "ready", "running", "verify")):
         system_state = "no_tasks"
 
     newest_event = max((event.timestamp for event in events), default=None)
+    newest_decision_activity = max(
+        (
+            request.timestamp
+            for request in (decision_requests or [])
+        ),
+        default=None,
+    )
+    newest_response_activity = max(
+        (
+            response.timestamp
+            for response in (decision_responses or [])
+        ),
+        default=None,
+    )
+    newest_human_activity = max((item.timestamp for item in (human_todos or [])), default=None)
+    newest_activity = max(
+        [
+            value
+            for value in (
+                newest_event,
+                newest_decision_activity,
+                newest_response_activity,
+                newest_human_activity,
+            )
+            if value is not None
+        ],
+        default=None,
+    )
     oldest_attention = min(
         (parse_timestamp(task["timestamp"]) for task in grouped["needs_attention"]),
         default=None,
@@ -529,10 +814,11 @@ def reduce_events(
                 "verify": len(workflow_lanes["verify"]),
                 "done": len(workflow_lanes["done"]),
             },
+            "decision_counts": _decision_counts(tasks, now),
         },
         "board_health": {
             "generated_age": age_bucket(now, now)[1],
-            "newest_event_age": age_bucket(now, newest_event)[1] if newest_event else None,
+            "newest_event_age": age_bucket(now, newest_activity)[1] if newest_activity else None,
             "oldest_attention_age": age_bucket(now, oldest_attention)[1] if oldest_attention else None,
             "active_tasks": len(grouped["needs_attention"]) + len(grouped["in_progress"]),
         },
@@ -552,7 +838,18 @@ def atomic_write_json(payload: dict[str, Any], path: Path) -> None:
 
 def main() -> int:
     events, errors = load_events(EVENTS_PATH)
-    snapshot = reduce_events(events)
+    decision_requests, request_errors = load_decision_requests()
+    decision_responses, response_errors = load_decision_responses()
+    human_todos, human_errors = load_human_todos()
+    snapshot = reduce_events(
+        events,
+        decision_requests=decision_requests,
+        decision_responses=decision_responses,
+        human_todos=human_todos,
+    )
+    errors.extend(request_errors)
+    errors.extend(response_errors)
+    errors.extend(human_errors)
     if errors:
         snapshot["system_state"] = "partial_ingestion"
         snapshot["ingestion_errors"] = errors

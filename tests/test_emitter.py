@@ -38,35 +38,46 @@ class EmitterTests(unittest.TestCase):
 
     def test_run_with_event_emits_doing_then_done(self) -> None:
         emitted_events: list[dict[str, str]] = []
+        runtime_calls: list[tuple[str, str]] = []
 
         def fake_append(payload: dict[str, str]) -> dict[str, str]:
             emitted_events.append(payload)
             return payload
 
+        class FakeProcess:
+            pid = 4321
+
+            def wait(self) -> int:
+                return 0
+
         with mock.patch.object(run_with_event, "append_event", side_effect=fake_append):
-            with mock.patch("subprocess.run", side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=0)]):
-                with mock.patch(
-                    "sys.argv",
-                    [
-                        "run_with_event.py",
-                        "--tool",
-                        "codex-cli",
-                        "--task-title",
-                        "Wrapped task",
-                        "--project-path",
-                        "/tmp/demo",
-                        "--session-hint",
-                        "wrap-demo",
-                        "--",
-                        "echo",
-                        "hello",
-                    ],
-                ):
-                    exit_code = run_with_event.main()
+            with mock.patch.object(run_with_event, "upsert_runtime_session", side_effect=lambda *args, **kwargs: runtime_calls.append(("upsert", args[0]))):
+                with mock.patch.object(run_with_event, "remove_runtime_session", side_effect=lambda *args, **kwargs: runtime_calls.append(("remove", args[0]))):
+                    with mock.patch("subprocess.Popen", return_value=FakeProcess()):
+                        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)):
+                            with mock.patch(
+                                "sys.argv",
+                                [
+                                    "run_with_event.py",
+                                    "--tool",
+                                    "codex-cli",
+                                    "--task-title",
+                                    "Wrapped task",
+                                    "--project-path",
+                                    "/tmp/demo",
+                                    "--session-hint",
+                                    "wrap-demo",
+                                    "--",
+                                    "echo",
+                                    "hello",
+                                ],
+                            ):
+                                exit_code = run_with_event.main()
 
         self.assertEqual(exit_code, 0)
         self.assertEqual([event["status"] for event in emitted_events], ["doing", "done"])
         self.assertTrue(all(event["session_hint"] == "wrap-demo" for event in emitted_events))
+        self.assertEqual(runtime_calls, [("upsert", "wrap-demo"), ("remove", "wrap-demo")])
 
     def test_run_with_event_emits_failed_on_nonzero_exit(self) -> None:
         emitted_events: list[dict[str, str]] = []
@@ -75,92 +86,128 @@ class EmitterTests(unittest.TestCase):
             emitted_events.append(payload)
             return payload
 
+        class FakeProcess:
+            pid = 4321
+
+            def wait(self) -> int:
+                return 7
+
         with mock.patch.object(run_with_event, "append_event", side_effect=fake_append):
-            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=7)):
-                with mock.patch(
-                    "sys.argv",
-                    [
-                        "run_with_event.py",
-                        "--tool",
-                        "codex-cli",
-                        "--task-title",
-                        "Wrapped task",
-                        "--project-path",
-                        "/tmp/demo",
-                        "--session-hint",
-                        "wrap-demo",
-                        "--failure-text",
-                        "Command failed hard.",
-                        "--",
-                        "false",
-                    ],
-                ):
-                    exit_code = run_with_event.main()
+            with mock.patch.object(run_with_event, "upsert_runtime_session"):
+                with mock.patch.object(run_with_event, "remove_runtime_session"):
+                    with mock.patch("subprocess.Popen", return_value=FakeProcess()):
+                        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)):
+                            with mock.patch(
+                                "sys.argv",
+                                [
+                                    "run_with_event.py",
+                                    "--tool",
+                                    "codex-cli",
+                                    "--task-title",
+                                    "Wrapped task",
+                                    "--project-path",
+                                    "/tmp/demo",
+                                    "--session-hint",
+                                    "wrap-demo",
+                                    "--failure-text",
+                                    "Command failed hard.",
+                                    "--",
+                                    "false",
+                                ],
+                            ):
+                                exit_code = run_with_event.main()
 
         self.assertEqual(exit_code, 7)
         self.assertEqual([event["status"] for event in emitted_events], ["doing", "failed"])
         self.assertEqual(emitted_events[-1]["progress_text"], "Command failed hard.")
 
     def test_run_with_event_refreshes_snapshot_by_default(self) -> None:
-        with mock.patch.object(run_with_event, "append_event"):
-            with mock.patch("subprocess.run", side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=0)]) as run:
-                with mock.patch(
-                    "sys.argv",
-                    [
-                        "run_with_event.py",
-                        "--tool",
-                        "codex-cli",
-                        "--task-title",
-                        "Wrapped task",
-                        "--project-path",
-                        "/tmp/demo",
-                        "--",
-                        "echo",
-                        "hello",
-                    ],
-                ):
-                    run_with_event.main()
+        class FakeProcess:
+            pid = 4321
 
-        self.assertEqual(run.call_count, 2)
+            def wait(self) -> int:
+                return 0
 
-    def test_run_with_event_can_skip_snapshot_refresh(self) -> None:
         with mock.patch.object(run_with_event, "append_event"):
-            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as run:
-                with mock.patch(
-                    "sys.argv",
-                    [
-                        "run_with_event.py",
-                        "--tool",
-                        "codex-cli",
-                        "--task-title",
-                        "Wrapped task",
-                        "--skip-snapshot-refresh",
-                        "--",
-                        "echo",
-                        "hello",
-                    ],
-                ):
-                    run_with_event.main()
+            with mock.patch.object(run_with_event, "upsert_runtime_session"):
+                with mock.patch.object(run_with_event, "remove_runtime_session"):
+                    with mock.patch("subprocess.Popen", return_value=FakeProcess()):
+                        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as run:
+                            with mock.patch(
+                                "sys.argv",
+                                [
+                                    "run_with_event.py",
+                                    "--tool",
+                                    "codex-cli",
+                                    "--task-title",
+                                    "Wrapped task",
+                                    "--project-path",
+                                    "/tmp/demo",
+                                    "--",
+                                    "echo",
+                                    "hello",
+                                ],
+                            ):
+                                run_with_event.main()
 
         self.assertEqual(run.call_count, 1)
 
-    def test_snapshot_refresh_failure_does_not_override_wrapped_exit_code(self) -> None:
+    def test_run_with_event_can_skip_snapshot_refresh(self) -> None:
+        class FakeProcess:
+            pid = 4321
+
+            def wait(self) -> int:
+                return 0
+
         with mock.patch.object(run_with_event, "append_event"):
-            with mock.patch("subprocess.run", side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=9)]):
-                with mock.patch(
-                    "sys.argv",
-                    [
-                        "run_with_event.py",
-                        "--tool",
-                        "codex-cli",
-                        "--task-title",
-                        "Wrapped task",
-                        "--",
-                        "echo",
-                        "hello",
-                    ],
-                ):
-                    exit_code = run_with_event.main()
+            with mock.patch.object(run_with_event, "upsert_runtime_session"):
+                with mock.patch.object(run_with_event, "remove_runtime_session"):
+                    with mock.patch("subprocess.Popen", return_value=FakeProcess()):
+                        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=0)) as run:
+                            with mock.patch(
+                                "sys.argv",
+                                [
+                                    "run_with_event.py",
+                                    "--tool",
+                                    "codex-cli",
+                                    "--task-title",
+                                    "Wrapped task",
+                                    "--skip-snapshot-refresh",
+                                    "--",
+                                    "echo",
+                                    "hello",
+                                ],
+                            ):
+                                run_with_event.main()
+
+        self.assertEqual(run.call_count, 0)
+
+    def test_snapshot_refresh_failure_does_not_override_wrapped_exit_code(self) -> None:
+        class FakeProcess:
+            pid = 4321
+
+            def wait(self) -> int:
+                return 0
+
+        with mock.patch.object(run_with_event, "append_event"):
+            with mock.patch.object(run_with_event, "upsert_runtime_session"):
+                with mock.patch.object(run_with_event, "remove_runtime_session"):
+                    with mock.patch("subprocess.Popen", return_value=FakeProcess()):
+                        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=9)):
+                            with mock.patch(
+                                "sys.argv",
+                                [
+                                    "run_with_event.py",
+                                    "--tool",
+                                    "codex-cli",
+                                    "--task-title",
+                                    "Wrapped task",
+                                    "--",
+                                    "echo",
+                                    "hello",
+                                ],
+                            ):
+                                exit_code = run_with_event.main()
 
         self.assertEqual(exit_code, 0)
 

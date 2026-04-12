@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DECISION_COMMAND="$ROOT_DIR/scripts/bin/cursor-decision"
+CURSOR_AGENT_BIN="${CURSOR_AGENT_BIN:-$HOME/.local/bin/cursor-agent}"
+PROJECT_PATH_VALUE="${PROJECT_PATH:-$PWD}"
+SESSION_HINT_VALUE="${SESSION_HINT:-cursorw}"
+RESUME_REQUEST_ID_VALUE="${RELAYBOARD_REQUEST_ID:-}"
+RESUME_PROMPT_VALUE=""
+
+option_takes_value() {
+  case "$1" in
+    --api-key|-H|--header|--output-format|--resume|--model|--workspace)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+find_first_positional() {
+  local args=("$@")
+  local index=0
+  while [ "$index" -lt "${#args[@]}" ]; do
+    local value="${args[$index]}"
+    case "$value" in
+      --)
+        index=$((index + 1))
+        if [ "$index" -lt "${#args[@]}" ]; then
+          printf '%s\n' "${args[$index]}"
+        fi
+        return 0
+        ;;
+      --api-key=*|--header=*|--output-format=*|--resume=*|--model=*|--workspace=*)
+        index=$((index + 1))
+        continue
+        ;;
+    esac
+    if option_takes_value "$value"; then
+      index=$((index + 2))
+      continue
+    fi
+    if [[ "$value" == -* ]]; then
+      index=$((index + 1))
+      continue
+    fi
+    printf '%s\n' "$value"
+    return 0
+  done
+}
+
+build_cursor_args() {
+  local first_positional=""
+  if [ "${#CURSOR_ARGS[@]}" -gt 0 ]; then
+    first_positional="$(find_first_positional "${CURSOR_ARGS[@]}")"
+  fi
+
+  if [ -z "$RESUME_REQUEST_ID_VALUE" ]; then
+    return 0
+  fi
+
+  export RELAYBOARD_REQUEST_ID="$RESUME_REQUEST_ID_VALUE"
+
+  if [ -n "$first_positional" ]; then
+    return 0
+  fi
+
+  RESUME_PROMPT_VALUE="$("$DECISION_COMMAND" resume-text --request-id "$RESUME_REQUEST_ID_VALUE")"
+  export RELAYBOARD_RESUME_PROMPT="$RESUME_PROMPT_VALUE"
+  CURSOR_ARGS+=("$RESUME_PROMPT_VALUE")
+}
+
+CURSOR_ARGS=()
+while (($#)); do
+  case "$1" in
+    --resume-request-id)
+      shift
+      if (($# == 0)); then
+        echo "cursorw: --resume-request-id requires a value" >&2
+        exit 2
+      fi
+      RESUME_REQUEST_ID_VALUE="$1"
+      ;;
+    --resume-request-id=*)
+      RESUME_REQUEST_ID_VALUE="${1#*=}"
+      ;;
+    *)
+      CURSOR_ARGS+=("$1")
+      ;;
+  esac
+  shift
+done
+
+build_cursor_args
+
+TASK_TITLE_VALUE="${TASK_TITLE:-Cursor session}"
+if [ -n "$RESUME_REQUEST_ID_VALUE" ] && [ -z "${TASK_TITLE:-}" ]; then
+  TASK_TITLE_VALUE="Cursor resume"
+fi
+
+export RELAYBOARD_DECISION_ADAPTER="cursor-decision"
+export RELAYBOARD_DECISION_REQUEST_COMMAND="cursor-decision request"
+export RELAYBOARD_DECISION_READ_COMMAND="cursor-decision read"
+export RELAYBOARD_DECISION_RESUME_TEXT_COMMAND="cursor-decision resume-text"
+export RELAYBOARD_PROJECT_PATH="$PROJECT_PATH_VALUE"
+export RELAYBOARD_TASK_TITLE="$TASK_TITLE_VALUE"
+export RELAYBOARD_SESSION_HINT="$SESSION_HINT_VALUE"
+
+python3 "$ROOT_DIR/scripts/run_with_event.py" \
+  --tool cursor \
+  --project-path "$PROJECT_PATH_VALUE" \
+  --task-title "$TASK_TITLE_VALUE" \
+  --session-hint "$SESSION_HINT_VALUE" \
+  --start-text "${START_TEXT:-Started Cursor session.}" \
+  --success-text "${SUCCESS_TEXT:-Cursor session completed.}" \
+  --failure-text "${FAILURE_TEXT:-Cursor session failed.}" \
+  -- "$CURSOR_AGENT_BIN" "${CURSOR_ARGS[@]}"

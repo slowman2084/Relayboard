@@ -7,6 +7,7 @@ import argparse
 import subprocess
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,6 +15,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.emit_event import append_event
+from scripts.runtime_state import remove_runtime_session
+from scripts.runtime_state import upsert_runtime_session
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -85,15 +88,31 @@ def main() -> int:
         progress_text=args.start_text,
     )
 
-    result = subprocess.run(command, check=False)
+    process = subprocess.Popen(command)
+    upsert_runtime_session(
+        session_hint,
+        {
+            "session_hint": session_hint,
+            "tool": args.tool,
+            "project_path": args.project_path,
+            "task_title": args.task_title,
+            "pid": process.pid,
+            "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "source": "run_with_event",
+        },
+    )
+    try:
+        result_code = process.wait()
+    finally:
+        remove_runtime_session(session_hint)
 
     emit_status(
         tool=args.tool,
         project_path=args.project_path,
         session_hint=session_hint,
         task_title=args.task_title,
-        status="done" if result.returncode == 0 else "failed",
-        progress_text=args.success_text if result.returncode == 0 else args.failure_text,
+        status="done" if result_code == 0 else "failed",
+        progress_text=args.success_text if result_code == 0 else args.failure_text,
     )
 
     if not args.skip_snapshot_refresh:
@@ -104,7 +123,7 @@ def main() -> int:
                 "Events were still recorded.",
                 file=sys.stderr,
             )
-    return result.returncode
+    return result_code
 
 
 if __name__ == "__main__":

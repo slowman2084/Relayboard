@@ -48,6 +48,108 @@ The launcher will:
 3. emit a `done` or `failed` event
 4. refresh `data/snapshot.json`
 
+## 5. Try the Codex decision adapter
+
+With `codexw` available in your shell, you also get `codex-decision`.
+
+Create a decision request:
+
+```bash
+cd "/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard"
+codex-decision request \
+  --project-path "$PWD" \
+  --task-title "Choose the next implementation path" \
+  --question "Which path should continue?" \
+  --option "Safe incremental" \
+  --option "Fast rewrite"
+```
+
+Then pick an option in Relayboard and read it back later:
+
+```bash
+codex-decision status --request-id req-123
+codex-decision read --request-id req-123
+codex-decision resume-text --request-id req-123
+```
+
+Or continue a fresh interactive Codex session directly from that choice:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codexw
+```
+
+You can also pass it explicitly without exporting an env var:
+
+```bash
+codexw --resume-request-id req-123
+```
+
+## 6. Try the Claude decision adapter
+
+With `claudew` available in your shell, you also get `claude-decision`.
+
+Create a decision request:
+
+```bash
+cd "/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard"
+claude-decision request \
+  --project-path "$PWD" \
+  --task-title "Choose the next implementation path" \
+  --question "Which path should continue?" \
+  --option "Safe incremental" \
+  --option "Fast rewrite"
+```
+
+Then pick an option in Relayboard and continue a fresh Claude session:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 claudew
+```
+
+## 7. Try the CodeBuddy decision adapter
+
+With `codebuddyw` available in your shell, you also get `codebuddy-decision`.
+
+Create a decision request:
+
+```bash
+cd "/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard"
+codebuddy-decision request \
+  --project-path "$PWD" \
+  --task-title "Choose the next implementation path" \
+  --question "Which path should continue?" \
+  --option "Safe incremental" \
+  --option "Fast rewrite"
+```
+
+Then pick an option in Relayboard and continue a fresh CodeBuddy session:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codebuddyw
+```
+
+## 8. Try the Cursor decision adapter
+
+With `cursorw` available in your shell, you also get `cursor-decision`.
+
+Create a decision request:
+
+```bash
+cd "/Users/wenxinhuang/Documents/all_in_one/项目/agents_whiteboard"
+cursor-decision request \
+  --project-path "$PWD" \
+  --task-title "Choose the next implementation path" \
+  --question "Which path should continue?" \
+  --option "Safe incremental" \
+  --option "Fast rewrite"
+```
+
+Then pick an option in Relayboard and continue a fresh Cursor Agent session:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 cursorw
+```
+
 ## 4. Check that the board moved
 
 You should now see:

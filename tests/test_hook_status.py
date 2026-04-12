@@ -10,6 +10,82 @@ from scripts import generate_hook_status
 
 
 class HookStatusTests(unittest.TestCase):
+    def test_build_hook_status_includes_active_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            data_dir = temp_root / "data"
+            manifests_dir = data_dir / "manifests"
+            manifests_dir.mkdir(parents=True, exist_ok=True)
+            events_path = data_dir / "events.ndjson"
+            events_path.write_text("", encoding="utf-8")
+
+            live_tools = {
+                "codex-cli": {
+                    "display_name": "Codex CLI",
+                    "config_path": temp_root / "codex-config.toml",
+                    "hooks_path": temp_root / "codex-hooks.json",
+                    "feature_flag": "codex_hooks",
+                }
+            }
+
+            processes = [
+                {"pid": "123", "command": "node /opt/homebrew/bin/codex"},
+                {"pid": "124", "command": "node /opt/homebrew/bin/codex resume abc"},
+            ]
+
+            with mock.patch.object(generate_hook_status, "EVENTS_PATH", events_path):
+                with mock.patch.object(generate_hook_status, "MANIFEST_DIR", manifests_dir):
+                    with mock.patch.object(generate_hook_status, "LIVE_TOOLS", live_tools):
+                        with mock.patch.object(generate_hook_status, "scan_processes", return_value=(processes, "ok")):
+                            payload = generate_hook_status.build_hook_status()
+
+            codex = payload["tools"][0]
+            self.assertEqual(payload["summary"]["active_process_tools"], 1)
+            self.assertEqual(payload["summary"]["process_scan_status"], "ok")
+            self.assertEqual(codex["active_process_count"], 2)
+            self.assertEqual(len(codex["active_processes"]), 2)
+
+    def test_build_hook_status_includes_active_runtimes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            data_dir = temp_root / "data"
+            manifests_dir = data_dir / "manifests"
+            manifests_dir.mkdir(parents=True, exist_ok=True)
+            events_path = data_dir / "events.ndjson"
+            events_path.write_text("", encoding="utf-8")
+
+            live_tools = {
+                "codex-cli": {
+                    "display_name": "Codex CLI",
+                    "config_path": temp_root / "codex-config.toml",
+                    "hooks_path": temp_root / "codex-hooks.json",
+                    "feature_flag": "codex_hooks",
+                }
+            }
+
+            runtime_state = {
+                "updated_at": "2026-04-09T03:00:00Z",
+                "sessions": {
+                    "sess-1": {
+                        "session_hint": "sess-1",
+                        "tool": "codex-cli",
+                        "task_title": "Wrapped task",
+                    }
+                },
+            }
+
+            with mock.patch.object(generate_hook_status, "EVENTS_PATH", events_path):
+                with mock.patch.object(generate_hook_status, "MANIFEST_DIR", manifests_dir):
+                    with mock.patch.object(generate_hook_status, "LIVE_TOOLS", live_tools):
+                        with mock.patch.object(generate_hook_status, "scan_processes", return_value=([], "unavailable")):
+                            with mock.patch.object(generate_hook_status, "load_runtime_state", return_value=runtime_state):
+                                payload = generate_hook_status.build_hook_status()
+
+            codex = payload["tools"][0]
+            self.assertEqual(payload["summary"]["active_runtime_tools"], 1)
+            self.assertEqual(codex["active_runtime_count"], 1)
+            self.assertEqual(codex["active_runtimes"][0]["session_hint"], "sess-1")
+
     def test_build_hook_status_marks_codex_install_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_root = Path(temp_dir)

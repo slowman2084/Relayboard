@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +14,11 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.runtime_state import load_runtime_state
+
 DATA_DIR = Path(os.environ.get("AGENTS_WHITEBOARD_DATA_DIR", ROOT / "data"))
 EVENTS_PATH = DATA_DIR / "events.ndjson"
 MANIFEST_DIR = DATA_DIR / "manifests"
@@ -36,6 +43,26 @@ LIVE_TOOLS = {
         "hooks_path": Path.home() / ".codebuddy" / "settings.json",
         "feature_flag": None,
     },
+    "codebuddy-cli": {
+        "display_name": "CodeBuddy CLI",
+        "config_path": Path.home() / ".codebuddy" / "settings.json",
+        "hooks_path": Path.home() / ".codebuddy" / "settings.json",
+        "feature_flag": None,
+    },
+    "cursor": {
+        "display_name": "Cursor Agent",
+        "config_path": Path.home() / ".cursor" / "mcp.json",
+        "hooks_path": Path.home() / ".cursor" / "mcp.json",
+        "feature_flag": None,
+    },
+}
+
+PROCESS_PATTERNS = {
+    "codex-cli": ("/bin/codex", "/codex/codex", " codex ", "codex resume"),
+    "claude-code": ("claude",),
+    "codebuddy-ide": ("codebuddy",),
+    "codebuddy-cli": ("codebuddy",),
+    "cursor": ("cursor-agent",),
 }
 
 SMOKE_KEYWORDS = ("hook-smoke", "native-hook-smoke")
@@ -141,6 +168,47 @@ def latest_smoke_for(tool_name: str, events: list[dict[str, Any]]) -> dict[str, 
     return latest_any
 
 
+def scan_processes() -> tuple[list[dict[str, Any]], str]:
+    try:
+        result = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,command="],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except PermissionError:
+        return [], "unavailable"
+    except Exception:  # noqa: BLE001
+        return [], "error"
+
+    if result.returncode != 0:
+        return [], "error"
+
+    processes: list[dict[str, Any]] = []
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        pid, command = parts
+        if "ps -ax -o pid=,command=" in command:
+            continue
+        processes.append({"pid": pid, "command": command})
+    return processes, "ok"
+
+
+def processes_for_tool(tool_name: str, processes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    patterns = PROCESS_PATTERNS.get(tool_name, ())
+    matches: list[dict[str, Any]] = []
+    for process in processes:
+        command = str(process.get("command", "")).lower()
+        if any(pattern in command for pattern in patterns):
+            matches.append(process)
+    return matches
+
+
 def managed_event_names(manifest: dict[str, Any]) -> list[str]:
     hooks = manifest.get("managed_hooks", {}).get("hooks", {})
     if not isinstance(hooks, dict):
@@ -169,7 +237,11 @@ def installation_status(manifest_exists: bool, group_count: int, config_exists: 
     return "not_installed"
 
 
-def build_tool_status(tool_name: str, events: list[dict[str, Any]]) -> dict[str, Any]:
+def build_tool_status(
+    tool_name: str,
+    events: list[dict[str, Any]],
+    processes: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     tool = LIVE_TOOLS[tool_name]
     manifest_path = MANIFEST_DIR / f"{tool_name}.user.json"
     manifest = read_json_file(manifest_path)
@@ -185,6 +257,13 @@ def build_tool_status(tool_name: str, events: list[dict[str, Any]]) -> dict[str,
     group_count, configured_event_names = hook_summary(hooks_path)
     latest_event = latest_event_for(tool_name, events)
     latest_smoke = latest_smoke_for(tool_name, events)
+    matched_processes = processes_for_tool(tool_name, processes or [])
+    runtime_state = load_runtime_state()
+    runtime_sessions = [
+        session
+        for session in runtime_state.get("sessions", {}).values()
+        if isinstance(session, dict) and session.get("tool") == tool_name
+    ]
 
     feature_flag_name = tool["feature_flag"]
     feature_flag = {
@@ -222,13 +301,18 @@ def build_tool_status(tool_name: str, events: list[dict[str, Any]]) -> dict[str,
         "feature_enabled_before": manifest.get("feature_enabled_before"),
         "latest_event": summarize_event(latest_event),
         "latest_smoke": summarize_event(latest_smoke),
+        "active_process_count": len(matched_processes),
+        "active_processes": matched_processes[:5],
+        "active_runtime_count": len(runtime_sessions),
+        "active_runtimes": runtime_sessions[:5],
     }
 
 
 def build_hook_status() -> dict[str, Any]:
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     events = load_events(EVENTS_PATH)
-    tools = [build_tool_status(tool_name, events) for tool_name in LIVE_TOOLS]
+    processes, process_scan_status = scan_processes()
+    tools = [build_tool_status(tool_name, events, processes) for tool_name in LIVE_TOOLS]
 
     return {
         "generated_at": now,
@@ -236,6 +320,9 @@ def build_hook_status() -> dict[str, Any]:
             "installed_tools": sum(1 for tool in tools if tool["installation_status"] == "installed"),
             "verified_tools": sum(1 for tool in tools if tool["verification_status"] == "verified"),
             "tracked_tools": len(tools),
+            "active_process_tools": sum(1 for tool in tools if tool["active_process_count"] > 0),
+            "active_runtime_tools": sum(1 for tool in tools if tool["active_runtime_count"] > 0),
+            "process_scan_status": process_scan_status,
         },
         "tools": tools,
     }

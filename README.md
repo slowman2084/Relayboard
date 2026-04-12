@@ -16,6 +16,9 @@ No cloud sync. No remote control plane. No daemon required. Everything lives in 
 Current version: `0.1.0`  
 Release notes: [CHANGELOG.md](CHANGELOG.md)  
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)  
+Decision flow design: [DECISION_BROKER.md](DECISION_BROKER.md)  
+Decision Phase 1 plan: [DECISION_PHASE1_PLAN.md](DECISION_PHASE1_PLAN.md)  
+Decision Phase 2 adapters: [DECISION_PHASE2_ADAPTERS.md](DECISION_PHASE2_ADAPTERS.md)  
 Quickstart: [QUICKSTART.md](QUICKSTART.md)  
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)  
 License: [LICENSE](LICENSE)
@@ -34,14 +37,18 @@ Relayboard gives you one board with five workflow lanes:
 
 It is designed to stay quiet by default, surface risk first, and keep human handoff visible.
 
+It can also pull in a local human todo file and show those items beside AI work, with lightweight project-based linking instead of hard auto-merge.
+
 ## What Works Today
 
 - Verified user-scope hook installs for `codex-cli`, `claude-code`, and `codebuddy-ide`
 - Wrapper-based lifecycle capture through `scripts/run_with_event.py`
-- Daily launchers via `scripts/bin/codexw` and `scripts/bin/claudew`
+- Daily launchers via `scripts/bin/codexw`, `scripts/bin/claudew`, `scripts/bin/codebuddyw`, and `scripts/bin/cursorw`
+- First real soft-block adapters via `scripts/bin/codex-decision`, `scripts/bin/claude-decision`, `scripts/bin/codebuddy-decision`, and `scripts/bin/cursor-decision`
 - Native-hook bridge via `scripts/hook_event_bridge.py`
 - Local snapshots in `data/snapshot.json`
 - Live hook/install status in `data/hook_status.json`
+- Optional human task ingestion from `工作日志.todo`
 - Dry-run native hook verification without touching your real board data
 - Theme and language switching in the UI
 
@@ -74,6 +81,8 @@ source shell/agents-whiteboard.bash
 ```text
 launcher / wrapper / native hooks
   -> data/events.ndjson
+human todo file
+  -> synthetic human tasks
   -> scripts/generate_snapshot.py
   -> data/snapshot.json
   -> data/hook_status.json
@@ -84,9 +93,12 @@ The board is useful only if people trust it, so the architecture stays intention
 
 - local files
 - append-only event log
+- read-only human todo import
 - atomic snapshot writes
 - explicit workflow rules
 - no cloud dependency
+
+By default, the human todo import reads `/Users/wenxinhuang/Documents/all_in_one/工作日志.todo`. You can override it with `AGENTS_WHITEBOARD_HUMAN_TODO_PATH=/path/to/file.todo`. When `AGENTS_WHITEBOARD_DATA_DIR` points at a temp or test directory, Relayboard will not read your real todo file unless you explicitly opt in.
 
 ## Supported Tools
 
@@ -132,6 +144,41 @@ python3 scripts/run_with_event.py \
   --task-title "Wrapper smoke" \
   --project-path "$PWD" \
   -- echo "hello from wrapper"
+```
+
+Emit a Codex decision request:
+
+```bash
+codex-decision request \
+  --project-path "$PWD" \
+  --task-title "Choose the next implementation path" \
+  --question "Which path should continue?" \
+  --option "Safe incremental" \
+  --option "Fast rewrite"
+```
+
+Resume a fresh Codex session from a resolved Relayboard choice:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codexw
+```
+
+Resume a fresh Claude session from a resolved Relayboard choice:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 claudew
+```
+
+Resume a fresh CodeBuddy session from a resolved Relayboard choice:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 codebuddyw
+```
+
+Resume a fresh Cursor Agent session from a resolved Relayboard choice:
+
+```bash
+RELAYBOARD_REQUEST_ID=req-123 cursorw
 ```
 
 Inspect tool capability metadata:
@@ -203,6 +250,14 @@ Automatic config patching is intentionally narrow.
 - Verified user-scope auto-install exists only where rollback is known to be safe
 - Everything else stays on `detect -> guide -> render -> dry-run`
 - Wrapper capture remains the honest fallback when native hooks are uncertain
+
+Relayboard also keeps a hard boundary between observation and future control:
+
+- native hooks mirror lifecycle state
+- wrappers / SDK adapters may later request structured human decisions
+- prompt hooks should not be used as a universal blocking mechanism
+
+Read the proposed human-in-the-loop design in [DECISION_BROKER.md](DECISION_BROKER.md).
 
 Read more in [SUPPORT_MATRIX.md](SUPPORT_MATRIX.md).
 
